@@ -1,0 +1,24 @@
+# Central configuration. Change behaviour here, not inside the code.
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  reports_dir: reports
+  logs_dir: logs
+
+# SYNTHETIC data generator settings (this data is simulated, NOT real bank data)
+synthetic:
+  seed: 42                  # same seed -> same dataset (reproducibility)
+  n_customers: 1500
+  n_days: 60
+  start_date: "2026-01-01"
+  fraud_rate: 0.005         # target share of fraud rows (real-world is often lower)
+  inject_quality_issues: true   # add duplicates / missing values so cleaning is realistic
+
+features:
+  min_history_txns: 3       # below this a customer is "cold start"
+  max_gap_seconds: 604800   # cap "time since last txn" at 7 days
+
+split:                      # TIME-based split: train = oldest, test = newest
+  train_frac: 0.70
+  val_frac: 0.15            # remaining 0.15 is test
+  min_frauds_per_split: 30  # warn if a split has fewer fraud rows than this
