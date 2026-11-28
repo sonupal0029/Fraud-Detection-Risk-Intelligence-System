@@ -65,3 +65,12 @@ mlops:
   max_model_age_days: 90
   min_pr_auc_gain_ci_low: 0.0      # promote only if the 95% CI of (challenger - champion) PR-AUC is above this
   bootstrap_samples: 300
+
+# Phase 11: deterministic safety net that runs AFTER the ML model and never changes its probability.
+# Thresholds are POLICY for your risk team. On the simulated test set it fires 0 times (see docs), so it is
+# an out-of-range guard, not a tuned detector.
+safety_rules:
+  enabled: true
+  extreme_ratio: 50          # amount at least this many times the customer's own average ...
+  min_amount_inr: 20000      # ... and at least this large in absolute terms
+  min_category: High         # floor applied when the rule fires

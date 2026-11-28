@@ -66,12 +66,20 @@ def compute_features(txn: dict, state: CustomerState, min_history_txns: int = 3,
     amount = float(txn["amount_inr"])
     hour, dow = ts_dt.hour, ts_dt.weekday()
 
-    in_1h = [(ts, a) for ts, a in state.recent if ts >= t - HOUR]
-    in_24h = [(ts, a) for ts, a in state.recent if ts >= t - DAY]
+    # Windows are [t - window, t]: an event only sees what happened BEFORE it (or at the same instant), exactly like the
+    # offline batch features. Without the upper bound, a late-arriving event would count transactions from its future.
+    in_1h = [(ts, a) for ts, a in state.recent if t - HOUR <= ts <= t]
+    in_24h = [(ts, a) for ts, a in state.recent if t - DAY <= ts <= t]
     has_history = state.count > 0
     cold = state.count < min_history_txns
     avg_prior = state.total / state.count if has_history else amount
-    gap = max_gap_seconds if state.last_ts is None else min(max(t - state.last_ts, 0.0), max_gap_seconds)
+    if state.last_ts is None:
+        gap = max_gap_seconds
+    elif state.last_ts <= t:                           # normal case: the newest known event is before this one
+        gap = min(t - state.last_ts, max_gap_seconds)
+    else:                                              # LATE event: measure from the closest earlier event we still remember
+        earlier = [ts for ts, _ in state.recent if ts <= t]
+        gap = min(t - max(earlier), max_gap_seconds) if earlier else max_gap_seconds
 
     def is_new(value: str, seen: set) -> int:
         return int(has_history and value != UNKNOWN and value not in seen)
@@ -98,9 +106,11 @@ def apply_event(state: CustomerState, txn: dict) -> None:
     amount = float(txn["amount_inr"])
     state.count += 1
     state.total += amount
-    state.last_ts = t
+    # A late or backdated event must never move "last seen" backwards (that would hide a burst or fake a long pause).
+    state.last_ts = t if state.last_ts is None else max(state.last_ts, t)
     state.recent.append((t, amount))
-    state.recent = [(ts, a) for ts, a in state.recent if ts >= t - DAY]
+    cutoff = state.last_ts - DAY                       # the 24h window hangs off the NEWEST event, not this one
+    state.recent = [(ts, a) for ts, a in state.recent if ts >= cutoff]
     for value, seen in ((txn["device_id"], state.devices), (txn["payee_id"], state.payees), (txn["city"], state.cities)):
         if value != UNKNOWN:
             seen.add(value)

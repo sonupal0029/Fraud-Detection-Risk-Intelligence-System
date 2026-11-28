@@ -7,13 +7,11 @@ The API recommends actions; it never blocks money. Every response comes from the
 """
 from __future__ import annotations
 
-import hmac
-
 import numpy as np
 import pandas as pd
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -26,6 +24,11 @@ from src.common.logger import get_logger
 from src.serving.replay import load_history_and_stream, warm_up
 from src.serving.schemas import RiskAssessment, TransactionIn
 from src.serving.service import ScoringService, build_service
+from src.security.access import AccessController, AccessDenied
+from src.security.audit import AuditError, AuditLog
+from src.security.auth import KeyStore, Principal, bind_reviewer
+from src.security.middleware import SecurityMiddleware, client_ip
+from src.security.ratelimit import TokenBucketLimiter
 from src.serving.settings import Settings
 
 logger = get_logger(__name__)
@@ -55,7 +58,16 @@ class AlertBroadcaster:
 
 def create_app(settings: Settings | None = None, *, engine=None, store=None, repo=None) -> FastAPI:
     settings = settings or Settings.from_env()
+    if settings.is_production:
+        settings.validate_for_production()                       # fail closed: weak security config = no start
     broadcaster = AlertBroadcaster()
+
+    # ---- access control: named keys with roles; the old single key is accepted in development only
+    keystore = KeyStore.parse(settings.api_keys) if settings.api_keys else (KeyStore.legacy(settings.api_key) if settings.api_key else None)
+    audit = AuditLog(settings.audit_log_path, settings.audit_hmac_key) if (keystore or settings.is_production) else None
+    access = AccessController(keystore, TokenBucketLimiter(settings.rate_limit_per_minute),
+                              TokenBucketLimiter(settings.auth_failures_per_minute, burst=max(3, settings.auth_failures_per_minute // 2)),
+                              audit, heavy_cost=settings.heavy_cost)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -78,12 +90,32 @@ def create_app(settings: Settings | None = None, *, engine=None, store=None, rep
                                                bg, n_permutations=32, seed=0)
         yield
 
-    app = FastAPI(title="Fraud Risk Intelligence API", version="0.6.0", lifespan=lifespan,
-                  description="Simulated-data portfolio project. Recommends actions; never blocks real payments.")
+    docs = {} if not settings.is_production else {"docs_url": None, "redoc_url": None, "openapi_url": None}   # no API map for attackers
+    app = FastAPI(title="Fraud Risk Intelligence API", version="0.11.0", lifespan=lifespan,
+                  description="Simulated-data portfolio project. Recommends actions; never blocks real payments.", **docs)
+    app.add_middleware(SecurityMiddleware, limiter=TokenBucketLimiter(settings.rate_limit_per_minute * 2, burst=100),
+                       max_body_bytes=settings.max_body_bytes, trust_proxy=settings.trust_proxy)
 
-    def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
-        if settings.api_key and not hmac.compare_digest(x_api_key or "", settings.api_key):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing API key")
+    def require(permission: str, heavy: bool = False):
+        """FastAPI dependency: authenticate, authorise and rate-limit; returns the Principal."""
+        def dependency(request: Request, x_api_key: str | None = Header(default=None)) -> Principal:
+            try:
+                return access.check(x_api_key, permission, client_ip(request.scope, settings.trust_proxy), heavy)
+            except AccessDenied as exc:
+                headers = {"Retry-After": str(int(exc.retry_after) + 1)} if exc.retry_after not in (None, float("inf")) else None
+                raise HTTPException(exc.status, exc.detail, headers=headers) from exc
+        return dependency
+
+    def audit_event(action: str, principal: Principal, outcome: str, resource: str | None = None, **detail) -> None:
+        if audit:
+            audit.record(action, principal.name, outcome, role=principal.role, resource=resource, **detail)
+
+    def audit_best_effort(*args, **kwargs) -> None:
+        """For records written AFTER the action succeeded: a logging failure must not turn success into an error."""
+        try:
+            audit_event(*args, **kwargs)
+        except AuditError:
+            logger.exception("Audit write failed after the action completed (check the audit log disk)")
 
     def svc(request: Request) -> ScoringService:
         return request.app.state.service
@@ -130,7 +162,7 @@ def create_app(settings: Settings | None = None, *, engine=None, store=None, rep
 
     # ------------------------------------------------------------------ transactions
     @app.post("/v1/transactions", response_model=RiskAssessment, tags=["transactions"],
-              dependencies=[Depends(require_api_key)])
+              dependencies=[Depends(require("score"))])
     async def score_transaction(payload: TransactionIn, service: ScoringService = Depends(svc)):
         record = await run_in_threadpool(service.process, payload.to_txn())    # CPU-bound work off the event loop
         if record["is_alert"]:
@@ -141,19 +173,19 @@ def create_app(settings: Settings | None = None, *, engine=None, store=None, rep
         return record
 
     @app.get("/v1/transactions/{transaction_id}", response_model=RiskAssessment, tags=["transactions"],
-             dependencies=[Depends(require_api_key)])
+             dependencies=[Depends(require("read"))])
     async def get_transaction(transaction_id: str, service: ScoringService = Depends(svc)):
         record = await run_in_threadpool(service.repo.get, transaction_id)
         if record is None:
             raise HTTPException(404, "Transaction not found")
         return record
 
-    @app.get("/v1/alerts", tags=["alerts"], dependencies=[Depends(require_api_key)])
+    @app.get("/v1/alerts", tags=["alerts"], dependencies=[Depends(require("read"))])
     async def list_alerts(limit: int = Query(50, ge=1, le=500), status_filter: str | None = Query("open", alias="status"),
                           service: ScoringService = Depends(svc)):
         return await run_in_threadpool(service.repo.list_alerts, limit, status_filter)
 
-    @app.get("/v1/stats", tags=["alerts"], dependencies=[Depends(require_api_key)])
+    @app.get("/v1/stats", tags=["alerts"], dependencies=[Depends(require("read"))])
     async def stats(service: ScoringService = Depends(svc)):
         return await run_in_threadpool(service.repo.stats)
 
@@ -161,29 +193,45 @@ def create_app(settings: Settings | None = None, *, engine=None, store=None, rep
     def pipeline_of(request: Request) -> InvestigationPipeline:
         return request.app.state.pipeline
 
-    @app.post("/v1/investigations/{transaction_id}", response_model=InvestigationReport, tags=["investigations"],
-              dependencies=[Depends(require_api_key)])
-    async def investigate(transaction_id: str, force: bool = False, pipeline: InvestigationPipeline = Depends(pipeline_of)):
+    @app.post("/v1/investigations/{transaction_id}", response_model=InvestigationReport, tags=["investigations"])
+    async def investigate(transaction_id: str, force: bool = False, pipeline: InvestigationPipeline = Depends(pipeline_of),
+                          principal: Principal = Depends(require("investigate", heavy=True))):
         """Run the five investigation agents. The report always starts as 'pending_human_review'."""
-        return await run_in_threadpool(pipeline.run, transaction_id, force)
+        report = await run_in_threadpool(pipeline.run, transaction_id, force)
+        audit_best_effort("investigation_run", principal, "ok", transaction_id, force=str(force))
+        return report
 
     @app.get("/v1/investigations/{transaction_id}", response_model=InvestigationReport, tags=["investigations"],
-             dependencies=[Depends(require_api_key)])
+             dependencies=[Depends(require("read"))])
     async def get_investigation(transaction_id: str, pipeline: InvestigationPipeline = Depends(pipeline_of)):
         raw = await run_in_threadpool(pipeline.repo.get_investigation, f"INV-{transaction_id}")
         if raw is None:
             raise NotFoundError("No investigation for this transaction")
         return raw
 
-    @app.post("/v1/investigations/{transaction_id}/decision", response_model=InvestigationReport, tags=["investigations"],
-              dependencies=[Depends(require_api_key)])
-    async def decide(transaction_id: str, decision: ReviewDecision, pipeline: InvestigationPipeline = Depends(pipeline_of)):
-        """Human-in-the-loop: only a person records the final decision (agents cannot call this)."""
-        return await run_in_threadpool(pipeline.apply_decision, transaction_id, decision)
+    @app.post("/v1/investigations/{transaction_id}/decision", response_model=InvestigationReport, tags=["investigations"])
+    async def decide(transaction_id: str, decision: ReviewDecision, pipeline: InvestigationPipeline = Depends(pipeline_of),
+                     principal: Principal = Depends(require("decide"))):
+        """Human-in-the-loop: only an authenticated person records the final decision (agents cannot call this).
+        The reviewer name comes from the API key, never from the request body."""
+        decision, claimed_other_name = bind_reviewer(decision, principal)
+        try:
+            audit_event("decision_submitted", principal, "attempt", transaction_id, decision=decision.decision,
+                        body_named_other_reviewer=str(claimed_other_name))        # fail closed: no audit record, no decision
+        except AuditError:
+            logger.exception("Audit log unavailable; refusing to record a decision")
+            raise HTTPException(503, "Audit log unavailable; decision not recorded")
+        try:
+            report = await run_in_threadpool(pipeline.apply_decision, transaction_id, decision)
+        except Exception as exc:
+            audit_best_effort("decision_recorded", principal, "rejected", transaction_id, error=type(exc).__name__)
+            raise
+        audit_best_effort("decision_recorded", principal, "ok", transaction_id, decision=decision.decision)
+        return report
 
-    @app.get("/v1/transactions/{transaction_id}/explanation", tags=["investigations"],
-             dependencies=[Depends(require_api_key)])
-    async def explain_transaction(transaction_id: str, request: Request):
+    @app.get("/v1/transactions/{transaction_id}/explanation", tags=["investigations"])
+    async def explain_transaction(transaction_id: str, request: Request,
+                                  principal: Principal = Depends(require("investigate", heavy=True))):
         """Feature contributions to the SUPERVISED model's raw fraud probability for one stored transaction."""
         row = await run_in_threadpool(request.app.state.pipeline.repo.get, transaction_id)
         if row is None:
@@ -202,7 +250,11 @@ def create_app(settings: Settings | None = None, *, engine=None, store=None, rep
     # ------------------------------------------------------------------ real-time alerts
     @app.websocket("/ws/alerts")
     async def alerts_socket(ws: WebSocket, api_key: str | None = None):
-        if settings.api_key and not hmac.compare_digest(api_key or "", settings.api_key):
+        # Prefer the X-API-Key header (not logged in URLs). The ?api_key= form exists because browsers cannot set
+        # headers on WebSockets; it can end up in proxy logs, so treat that key as lower-trust and rotate it.
+        try:
+            access.check(ws.headers.get("x-api-key") or api_key, "read", client_ip(ws.scope, settings.trust_proxy))
+        except AccessDenied:
             await ws.close(code=1008)                            # policy violation
             return
         await broadcaster.connect(ws)
