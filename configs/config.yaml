@@ -4,6 +4,7 @@ paths:
   processed_dir: data/processed
   reports_dir: reports
   logs_dir: logs
+  models_dir: models
 
 # SYNTHETIC data generator settings (this data is simulated, NOT real bank data)
 synthetic:
@@ -22,3 +23,45 @@ split:                      # TIME-based split: train = oldest, test = newest
   train_frac: 0.70
   val_frac: 0.15            # remaining 0.15 is test
   min_frauds_per_split: 30  # warn if a split has fewer fraud rows than this
+
+# Phase 3: model training. Costs are ASSUMPTIONS for teaching; real banks use their own figures.
+models:
+  random_state: 42
+  # Cost of one false alarm (analyst review + customer friction), in each dataset's currency units.
+  fp_cost:
+    upi: 50          # INR
+    creditcard: 5    # the dataset's own amount units (anonymised; treat as an assumption)
+  # A missed fraud costs the transaction amount (the money lost).
+  bootstrap_samples: 300
+  creditcard_csv: data/raw/creditcard.csv
+
+# Phase 4: autoencoder anomaly detection (trained on LEGITIMATE training rows only)
+autoencoder:
+  hidden_dims: [32, 16]
+  latent_dim: 8
+  epochs: 80
+  batch_size: 512
+  learning_rate: 0.001
+  weight_decay: 0.00001
+  patience: 8              # early stopping on validation reconstruction loss
+  alarm_percentile: 99     # unsupervised threshold: flag the top 1% of normal validation errors
+
+# Phase 5: risk engine. Bands are POLICY (tunable by risk managers), not laws of nature.
+risk:
+  anchor_probability: 0.9        # a calibrated fraud probability of 90% maps to risk score 100
+  category_cuts: [40, 70, 90]    # score >=40 Medium, >=70 High, >=90 Critical
+  max_reference_rows: 20000      # rows used to learn what "normal" looks like per feature
+  explain_min_rarity: 0.05       # a feature is "unusual" if <=5% of normal rows are as extreme
+  top_signals: 3
+
+# Phase 9: MLOps. All thresholds are POLICY, tune them with your risk / ML platform team.
+mlops:
+  registry_dir: models/registry
+  runs_dir: mlruns_lite            # used when MLflow is not installed
+  psi_warn: 0.10                   # PSI < 0.10 stable, 0.10-0.25 moderate shift, >= 0.25 major shift
+  psi_alert: 0.25
+  min_rows: 500                    # refuse to judge drift on fewer rows (too noisy)
+  feature_alert_share: 0.20        # retrain review if >= 20% of features show major drift
+  max_model_age_days: 90
+  min_pr_auc_gain_ci_low: 0.0      # promote only if the 95% CI of (challenger - champion) PR-AUC is above this
+  bootstrap_samples: 300

@@ -1,0 +1,57 @@
+# Local development stack: PostgreSQL + Redis + the API.
+# Passwords below are DEVELOPMENT defaults. Override them in a .env file (never commit it).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: fraud
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fraud_dev_password}
+      POSTGRES_DB: fraud
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fraud -d fraud"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "127.0.0.1:5432:5432"      # reachable from your PC only, not from the network
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]    # persist customer state across restarts
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      FRAUD_DATASET: upi
+      FRAUD_DATABASE_URL: postgresql+psycopg2://fraud:${POSTGRES_PASSWORD:-fraud_dev_password}@postgres:5432/fraud
+      FRAUD_REDIS_URL: redis://redis:6379/0
+      FRAUD_API_KEY: ${FRAUD_API_KEY:-dev-key-change-me}
+      FRAUD_ALERT_MIN_CATEGORY: High
+      FRAUD_WARMUP: ${FRAUD_WARMUP:-1}
+    volumes:
+      - ./models:/app/models:ro
+      - ./data:/app/data:ro
+    ports:
+      - "8000:8000"
+
+volumes:
+  pgdata:
+  redisdata:

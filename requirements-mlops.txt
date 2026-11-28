@@ -1,0 +1,4 @@
+# Optional: the project works without these (JSON run log + built-in drift code).
+mlflow>=2.12
+evidently>=0.4,<0.5
+shap>=0.45
