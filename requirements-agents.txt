@@ -1,0 +1,6 @@
+﻿# Optional agent workflow and LLM integrations.
+langgraph
+langchain-core
+langchain-anthropic
+langchain-openai
+python-dotenv

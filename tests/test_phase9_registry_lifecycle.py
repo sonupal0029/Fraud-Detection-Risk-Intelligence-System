@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 from src.mlops.registry import ModelRegistry
 
 

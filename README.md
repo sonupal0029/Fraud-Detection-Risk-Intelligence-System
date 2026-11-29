@@ -1,507 +1,152 @@
-﻿
-# Fraud Detection & Risk Intelligence System
+# Real-Time Fraud Detection & Risk Intelligence Platform
 
-An end-to-end machine learning and AI-powered fraud detection platform designed to identify suspicious financial transactions, calculate risk scores, explain model decisions, and support fraud investigation.
+An end-to-end fraud detection system built as a learning and portfolio project: simulated UPI-style payments are scored
+in real time by machine-learning models, turned into a calibrated risk score, investigated by a small team of
+read-only AI agents, and finally decided by a **named human analyst**. It covers the whole lifecycle: data, models,
+serving, explainability, MLOps, a dashboard, security and tests.
 
-This project demonstrates an end-to-end ML engineering workflow, including data processing, model training, anomaly detection, risk scoring, model explainability, API development, MLOps, and agent-based investigation.
+> **Read this first.** All transaction data is **simulated**. The numbers below show that the engineering works; they say
+> nothing about how this would perform on real fraud. The system recommends actions and **never blocks a payment**.
+> It is **not production-ready**: see [the readiness assessment](docs/production_readiness.md) for exactly why.
 
----
+## What it does
 
-## Project Overview
-
-Traditional fraud detection systems often rely on fixed rules and manually configured thresholds. These approaches can struggle to identify evolving fraud patterns.
-
-This project combines supervised machine learning, unsupervised anomaly detection, risk calibration, and AI-assisted investigation to create a more comprehensive fraud intelligence platform.
-
-### Key capabilities
-
-- Transaction-level fraud probability prediction.
-- Supervised fraud classification using Random Forest and XGBoost.
-- Unsupervised anomaly detection using Isolation Forest.
-- Autoencoder-based anomaly detection (optional PyTorch dependency).
-- Risk score fusion and calibration.
-- Low, Medium, High, and Critical risk categorization.
-- Real-time transaction scoring through FastAPI.
-- Online transaction feature management using Redis or an in-memory store.
-- PostgreSQL-backed transaction persistence.
-- Explainability using SHAP and built-in explanation methods.
-- AI-assisted fraud investigation with guardrails and policy retrieval.
-- Model registration, versioning, promotion, and rollback.
-- Data drift and prediction drift monitoring.
-- Retraining evaluation and champion-versus-challenger comparison.
-- Docker-based API deployment.
-- GitHub Actions continuous integration.
-
----
+| Stage                | What happens                                                                                                                                                     | Where                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| Data                 | Simulator with three fraud scenarios (account takeover, social engineering, rapid small payments), cleaning, 20 behavioural features, **time-based** split | `src/data`, `src/features` |
+| Models               | Logistic regression, random forest, XGBoost (optional), isolation forest; chosen by **business cost**, not accuracy                                        | `src/models`                 |
+| Deep learning        | Autoencoder and PCA anomaly detection, score fusion (PyTorch optional)                                                                                           | `src/models`                 |
+| Risk engine          | Calibrated probability -> 0-100 score -> Low / Medium / High / Critical, with plain-language signals                                                             | `src/risk`                   |
+| Real-time API        | FastAPI scoring service with online feature store (memory or Redis), PostgreSQL, idempotency, WebSocket alerts                                                   | `src/serving`                |
+| Investigation agents | Five agents (investigate, analyse risk, explain, recommend, report) with read-only tools, policy retrieval and guardrails; LangGraph wiring optional             | `src/agents`                 |
+| Explainability       | From-scratch Shapley values, global and per-transaction, with faithfulness checks                                                                                | `src/explain`                |
+| MLOps                | Checksummed model registry with rollback, drift detection (PSI, KS, alert rate), champion/challenger gate, CI                                                    | `src/mlops`, `.github`     |
+| Dashboard            | Streamlit console: alert queue, case review, decisions, model monitoring                                                                                         | `src/dashboard`              |
+| Security and testing | Roles, rate limits, audit chain, model pinning, hostile-input and concurrency tests                                                                              | `src/security`, `tests`    |
 
 ## Architecture
 
-```text
-                 Transaction Data
-                        |
-                        v
-                Data Processing
-                        |
-                        v
-               Feature Engineering
-                        |
-          +-------------+-------------+
-          |             |             |
-          v             v             v
-     Random Forest   XGBoost    Isolation Forest
-          |             |             |
-          +-------------+-------------+
-                        |
-                        v
-                 Risk Score Fusion
-                        |
-                        v
-                 Risk Calibration
-                        |
-                        v
-                Risk Categorization
-                        |
-             +----------+----------+
-             |                     |
-             v                     v
-        FastAPI Service       Explainability
-             |                     |
-             v                     v
-      PostgreSQL / Redis      SHAP / Built-in
-             |
-             v
-       Fraud Investigation
-             |
-             v
-       AI Agent Workflow
-             |
-             v
-       Investigation Result
-
-       MLOps:
-       Model Registry | Drift Monitoring
-       Retraining Evaluation | Audit Trail
+```mermaid
+flowchart LR
+  C["Payment system"] -->|"HTTPS + API key"| MW["Security middleware<br/>rate limit, size cap, headers"]
+  MW --> API["FastAPI service<br/>roles and audit"]
+  API --> FS[("Feature store<br/>memory or Redis")]
+  FS --> ML["ML models<br/>supervised + anomaly"]
+  ML --> RE["Risk engine<br/>calibrated probability<br/>score and category"]
+  RE --> SR["Safety rules<br/>can only raise a category"]
+  SR --> DB[("PostgreSQL<br/>transactions, alerts,<br/>investigations")]
+  SR -->|"High and Critical"| WS["WebSocket alerts"]
+  DB --> AG["Investigation agents<br/>read-only tools + policy RAG"]
+  AG --> HD{{"Analyst decision<br/>named and audited"}}
+  D["Streamlit dashboard"] --> API
+  HD --> AU[("Hash-chained<br/>audit log")]
+  REG["Registry, drift,<br/>CI/CD"] -.-> ML
 ```
 
----
+Three rules shape the design:
 
-## Technology Stack
+1. **The ML model owns the probability.** Rules may raise a category; AI text may explain a score. Neither can change the probability.
+2. **Humans decide.** Agents have four read-only tools. No endpoint lets software block, approve or release a payment.
+3. **Say what was and was not verified.** Every report states its limits, and simulated data is labelled as such.
 
-| Category          | Technologies                                   |
-| ----------------- | ---------------------------------------------- |
-| Programming       | Python                                         |
-| Data Processing   | NumPy, Pandas                                  |
-| Machine Learning  | Scikit-learn, XGBoost                          |
-| Deep Learning     | PyTorch (optional)                             |
-| Anomaly Detection | Isolation Forest, Autoencoder                  |
-| Explainable AI    | SHAP, built-in explanations                    |
-| API Development   | FastAPI, Uvicorn                               |
-| Database          | PostgreSQL, SQLite                             |
-| Feature Store     | Redis, in-memory implementation                |
-| AI Agents         | Agent workflow, guardrails, policy retrieval   |
-| MLOps             | MLflow (optional), custom model registry       |
-| Drift Monitoring  | Built-in drift detection, Evidently (optional) |
-| Deployment        | Docker, Docker Compose                         |
-| Testing           | Pytest                                         |
-| CI/CD             | GitHub Actions                                 |
+## Results (simulated data)
 
----
+Test set: the newest 20% of a 60-day simulation, **20,411 transactions of which 73 are fraud**. The decision threshold was chosen on validation data, never on the test set.
+Source files: `reports/model_comparison_upi.csv`, `reports/risk_bands_upi.csv` (regenerate them with the commands below).
 
-## Project Structure
+| Model                              | PR-AUC (95% bootstrap CI)           | Precision       | Recall          | False-positive rate |
+| ---------------------------------- | ----------------------------------- | --------------- | --------------- | ------------------- |
+| Logistic regression                | 0.2624 (0.1985 to 0.3512)           | 14.2%           | 87.7%           | 1.90%               |
+| **Random forest (selected)** | **0.8953 (0.8335 to 0.9497)** | **57.5%** | **94.5%** | **0.25%**     |
+| Isolation forest (unsupervised)    | 0.1396 (0.0792 to 0.2540)           | 2.1%            | 82.2%           | 13.71%              |
 
-```text
-Fraud-Detection-Risk-Intelligence-System/
-│
-├── configs/
-│   └── config.yaml
-│
-├── data/
-│   ├── raw/
-│   └── processed/
-│
-├── docker/
-│   ├── Dockerfile
-│   └── pins.txt
-│
-├── docs/
-│   └── policies/
-│       └── fraud_investigation_policy.md
-│
-├── models/
-│
-├── notebooks/
-│
-├── reports/
-│   ├── figures/
-│   ├── phase8_explainability_upi.md
-│   ├── phase9_mlops_upi.md
-│   └── model evaluation reports and CSV files
-│
-├── src/
-│   ├── agents/
-│   ├── common/
-│   ├── data/
-│   ├── explain/
-│   ├── features/
-│   ├── mlops/
-│   ├── models/
-│   ├── risk/
-│   ├── serving/
-│   └── __init__.py
-│
-├── tests/
-│
-├── .github/
-│   └── workflows/
-│       └── ci.yml
-│
-├── .dockerignore
-├── .env.example
-├── .gitignore
-├── docker-compose.yml
-├── requirements-phase2.txt
-├── requirements-serving.txt
-├── requirements-mlops.txt
-└── README.md
-```
+How to read this honestly:
 
-Generated datasets, trained model artifacts, environment files, and other local runtime data are intentionally excluded from Git.
+- **Accuracy is a trap here.** The random forest scores 99.73% accuracy, but a model that always says "legitimate" scores 99.64%. That is why the project uses PR-AUC and a business cost (false alarms cost INR 50 each plus the amount of any missed fraud; the random forest cuts that cost by 96.5% versus having no model, under that assumption).
+- **73 fraud cases is small.** The interval is wide; do not over-read differences inside it.
+- **Risk categories on the same test set.** Critical: 39 transactions, all fraud. High: 17, 14 fraud. Medium: 59, 14 fraud. Low: 20,296, 6 fraud. Alerting on High and above gives 56 alerts with 53 real frauds (94.6% precision) and catches 72.6% of all fraud; Medium catches more fraud at the cost of more reviews. That trade-off is a business decision.
+- Scoring one transaction takes about 22 ms in-process on a small 2-CPU machine; batching is over 100 times cheaper per transaction ([benchmark](reports/phase11_benchmark_upi.md)).
 
----
+More: [model card](docs/model_card_upi.md), [explainability report](reports/phase8_explainability_upi.md), [MLOps report](reports/phase9_mlops_upi.md).
 
-## Getting Started
-
-### 1. Prerequisites
-
-Install the following:
-
-- Python 3.11 or 3.12 recommended for the CI-tested environment.
-- Git.
-- Docker Desktop (for Docker deployment).
-- PowerShell on Windows or a terminal on Linux/macOS.
-
-### 2. Clone the repository
-
-```bash
-git clone https://github.com/sonupal0029/Fraud-Detection-Risk-Intelligence-System.git
-
-cd Fraud-Detection-Risk-Intelligence-System
-```
-
-### 3. Create and activate a virtual environment
-
-Windows PowerShell:
+## Quick start (Windows PowerShell, Python 3.11+)
 
 ```powershell
+git clone <your-repo-url>
+cd <your-repo-folder>
 python -m venv .venv
-
 .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+
+python -m src.data.build_dataset                 # simulate, clean, build features, time-split
+python -m src.models.train --dataset upi         # train and compare models
+python -m src.risk.build_engine --dataset upi    # calibration, risk score, categories
+python -m pytest -q                              # run the tests
 ```
 
-Linux/macOS:
+This whole sequence was run from an empty copy of the project in about 3 minutes and reproduced the numbers above exactly (fixed random seed).
 
-```bash
-python -m venv .venv
-
-source .venv/bin/activate
-```
-
-### 4. Install dependencies
-
-Install the core machine learning dependencies:
-
-```bash
-python -m pip install --upgrade pip
-
-python -m pip install -r requirements-phase2.txt
-```
-
-Install API dependencies if you plan to run FastAPI locally:
-
-```bash
-python -m pip install -r requirements-serving.txt
-```
-
-Optional MLOps integrations:
-
-```bash
-python -m pip install -r requirements-mlops.txt
-```
-
-The optional MLOps requirements include MLflow, Evidently, and SHAP.
-
-PyTorch is optional. Install a compatible CPU or GPU build separately if you want to run the Autoencoder component.
-
-### 5. Generate the dataset
-
-```bash
-python -m src.data.build_dataset
-```
-
-The project includes a synthetic data workflow.
-
-Dataset files and generated model artifacts are intentionally excluded from Git. Generate the required local data before running training or the API.
-
-If you use an external credit-card dataset, obtain it from an authorized source and place it at the path configured for that dataset. Do not commit private or licensed datasets.
-
-### 6. Train a model
-
-For the UPI dataset:
-
-```bash
-python -m src.models.train --dataset upi
-```
-
-Follow the project's configuration and command-line options when selecting other datasets or training components.
-
-### 7. Run the API locally
-
-After generating the required dataset and model artifacts, activate your virtual environment and run:
-
-```bash
-uvicorn --factory src.serving.app:create_app --reload
-```
-
-The API is available at:
-
-```text
-http://127.0.0.1:8000
-```
-
-Interactive API documentation:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-By default, local development uses SQLite and an in-memory feature store unless environment variables configure other services.
-
----
-
-## Docker Deployment
-
-Docker Compose starts the API, PostgreSQL, and Redis services.
-
-### 1. Prepare local data and model artifacts
-
-Complete dataset generation and model training first.
-
-The Compose configuration mounts local `data` and `models` directories into the API container. These artifacts are excluded from Git, so a fresh clone must generate or obtain them locally.
-
-### 2. Configure environment variables
-
-Create a local environment file:
+Then explore:
 
 ```powershell
-Copy-Item .env.example .env
+python -m src.agents.demo                                # five agents investigate the top alerts (offline, no LLM)
+python -m src.explain.run_phase8 --dataset upi           # Shapley explanations and faithfulness checks
+python -m src.mlops.run_phase9 --dataset upi             # drift monitoring and champion/challenger gate
+python -m src.ops.benchmark                              # latency and throughput on your machine
+python -m src.ops.model_card --dataset upi               # regenerate the model card from your results
+
+python -m pip install streamlit
+python -m streamlit run src/dashboard/app.py             # analyst dashboard (rebuilds the simulated data if missing)
 ```
 
-Edit `.env` and replace the development placeholder values with suitable local secrets.
+### Run the API with Docker (PostgreSQL + Redis + FastAPI)
 
-Never commit `.env` to GitHub.
-
-### 3. Start the services
-
-```bash
+```powershell
+copy .env.example .env          # edit the passwords
 docker compose up --build
+# open http://localhost:8000/docs
+python -m src.serving.simulator --help                   # send simulated traffic
+python -m src.ops.load_test --url http://localhost:8000 --api-key <key> --requests 200 --concurrency 4
 ```
 
-API endpoint:
+Production-style settings (named keys with roles, audit secret, pinned model file) are described in [.env.example](.env.example) and the [deployment guide](docs/deployment.md).
 
-```text
-http://localhost:8000
-```
+## Optional pieces
 
-API documentation:
+| Extra   | Install                                     | Enables                                                                 |
+| ------- | ------------------------------------------- | ----------------------------------------------------------------------- |
+| Serving | `python -m pip install -r requirements-serving.txt` | FastAPI, PostgreSQL, Redis                                              |
+| Agents  | `python -m pip install -r requirements-agents.txt`  | LangGraph wiring and real-LLM explanations (set `FRAUD_LLM_PROVIDER`) |
+| MLOps   | `python -m pip install -r requirements-mlops.txt`   | MLflow, Evidently, the `shap` cross-check                             |
+| PyTorch | Install separately using platform-specific PyTorch instructions | Autoencoder (otherwise PCA is used) |
 
-```text
-http://localhost:8000/docs
-```
+Anything optional that is missing is skipped by the tests, and the report says what was not run.
 
-The Docker image installs the pinned ML runtime dependencies from `docker/pins.txt` together with `requirements-serving.txt`. Optional MLOps integrations are not required by the API image.
+## Design decisions worth discussing
 
-To stop the services:
-
-```bash
-docker compose down
-```
-
-This preserves the named PostgreSQL and Redis volumes. Avoid `docker compose down -v` unless you intentionally want to delete their stored data.
-
----
-
-## API Capabilities
-
-The FastAPI service provides transaction scoring and fraud investigation functionality.
-
-The service includes:
-
-- Transaction risk prediction.
-- Transaction lookup.
-- Risk categorization.
-- Investigation workflow integration.
-- API-key authentication when configured.
-- Online feature management.
-- Persistent transaction storage.
-
-Explore the available routes through the interactive Swagger documentation:
-
-```text
-http://localhost:8000/docs
-```
-
----
-
-## Explainable AI
-
-The explainability module helps understand why a supervised model assigns a particular fraud probability.
-
-It includes:
-
-- Local explanations for individual transactions.
-- Global feature importance analysis.
-- SHAP-based explanations when the optional dependency is available.
-- Built-in explanation support.
-- Explanation reports and visualizations.
-
-The explanation reports distinguish the supervised model's raw fraud probability from the final calibrated risk score.
-
-This distinction is important because the risk engine can combine multiple signals before producing the final risk assessment.
-
----
-
-## Agent-Based Fraud Investigation
-
-The investigation workflow provides AI-assisted analysis of suspicious transactions.
-
-Its components include:
-
-- Investigation pipeline.
-- Agent workflow and coordination.
-- Transaction analysis tools.
-- Fraud investigation policies.
-- Guardrails.
-- Structured investigation outputs.
-
-The agent-assisted investigation is designed to support human decision-making. It should not be treated as an autonomous replacement for a bank's fraud operations or compliance team.
-
----
-
-## MLOps and Model Lifecycle
-
-The MLOps component demonstrates a model lifecycle workflow.
-
-### Model registry
-
-- Register model versions.
-- Store evaluation metrics.
-- Track model artifact hashes.
-- Promote a candidate model.
-- Roll back to a previous production version.
-- Maintain an audit trail.
-
-### Drift monitoring
-
-- Monitor feature distribution changes.
-- Calculate Population Stability Index (PSI).
-- Monitor prediction score distribution.
-- Generate drift reports.
-
-### Retraining evaluation
-
-- Evaluate retraining decisions.
-- Compare champion and challenger models.
-- Evaluate precision, recall, PR-AUC, and business cost.
-- Use bootstrap confidence intervals.
-- Avoid automatic promotion when evidence does not justify it.
-
-### Phase 9 evaluation
-
-The Phase 9 report documents a simulated drift and retraining experiment.
-
-The tested challenger was not promoted because the evaluation did not provide sufficient evidence of improvement under the configured business-cost criteria. The existing production champion was retained.
-
-See:
-
-```text
-reports/phase9_mlops_upi.md
-```
-
----
+- **Time-based split**, never random: a random split lets the model learn tomorrow's patterns and overstates performance.
+- **Class weights instead of SMOTE**, and thresholds from **business cost**, because fraud is rare and errors are not equally expensive.
+- **Calibration** (Platt / isotonic / stacked, chosen by cross-validated log loss) so that "30%" means about 30%.
+- **Online and offline features share one definition** and a parity test proves they agree; late events cannot rewrite a customer's history.
+- **Agents use only allow-listed read-only tools**, mask identifiers, cite policy passages, and a guardrail rejects explanations that invent numbers. A deterministic template narrator is the default; a real LLM is opt-in and falls back to the template if it breaks the rules.
+- **Fail closed** for security: production refuses to start with weak settings, and a decision is not recorded if its audit entry cannot be written.
 
 ## Testing
 
-Run the complete test suite from the project root:
-
-```bash
-python -m pytest -q
-```
-
-The tests cover:
-
-- Data and feature processing.
-- Model training and evaluation.
-- Risk scoring and calibration.
-- Online feature management.
-- API and service behavior.
-- Agent workflows.
-- Explainability.
-- Model registry lifecycle.
-
-Some Autoencoder tests may be skipped when PyTorch is unavailable.
-
----
-
-## Security Considerations
-
-- Never commit API keys, database passwords, or `.env` files.
-- Use `.env.example` only for placeholder configuration.
-- Keep datasets and trained model artifacts out of source control unless their redistribution is explicitly permitted.
-- Configure strong secrets before exposing services beyond localhost.
-- Apply appropriate authentication, authorization, monitoring, and network controls before any real-world deployment.
-
-The default Docker Compose credentials are for local development only.
-
----
+The latest verified test run completed with 232 passed and 2 skipped, with no failures, including parity between online and offline features, 3,000-case input fuzzing, 12-thread concurrency tests, security tests, and regression tests that fail on the old, buggy code. Testing found and fixed real problems: a monitoring metric that always read zero, late events that rewound customer state, reviewer impersonation, and a model blind spot for extreme amounts. They are written up in [the security review](docs/security_review.md).
 
 ## Limitations
 
-This project is an engineering and portfolio demonstration, not a production-certified banking fraud detection system.
+- Simulated data only; real fraud is rarer, adversarial and arrives with delayed labels.
+- Small test set (73 fraud cases); no fairness evaluation; no real-LLM red-teaming.
+- Per-process rate limits and locks; one process scores about 45 transactions per second. Production would need a streaming consumer and shared state.
+- The dashboard has no login; TLS, metrics and alerting are not included.
+- Full list: [production readiness](docs/production_readiness.md), [threat model](docs/threat_model.md), [runbook](docs/runbook.md).
 
-Important limitations:
+## Documentation
 
-- Synthetic datasets do not represent every real-world fraud pattern.
-- Evaluation results depend on dataset quality and train/test design.
-- Simulated drift does not establish performance under actual production distribution changes.
-- Model explanations are diagnostic tools and do not prove causation.
-- Agent-generated investigation narratives require human review.
-- Production deployment would require additional security, reliability, governance, and operational validation.
-
----
-
-## Future Improvements
-
-- Integrate an authorized real-time transaction data source.
-- Add streaming ingestion with Kafka.
-- Introduce stronger online feature consistency guarantees.
-- Improve model monitoring and alert management.
-- Add role-based access control.
-- Deploy the service to a cloud environment.
-- Add production-grade observability and tracing.
-- Expand automated integration and deployment testing.
-
----
-
-## Author
-
-**Pal Sonu Kamlesh**
-
-Machine Learning | Data Science | Generative AI | Agentic AI
-
-This project was developed as an end-to-end portfolio project to demonstrate practical Machine Learning Engineering, MLOps, API development, explainability, and AI-assisted investigation skills.
-
----
+[Deployment guide](docs/deployment.md) | [Demo script](docs/demo_script.md) | [Portfolio and resume guide](docs/portfolio_and_resume.md) | [Interview guide](docs/interview_guide.md) | [Security review](docs/security_review.md)
 
 ## License
 
-Add an appropriate license before permitting reuse or redistribution of this project. Until a license is included, do not assume that the repository is open for unrestricted reuse.
+MIT, see [LICENSE](LICENSE). The investigation policy in `docs/policies/` is fictional.

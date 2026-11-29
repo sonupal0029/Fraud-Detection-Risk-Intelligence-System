@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from typing import Callable
+from dotenv import load_dotenv
 
 from src.agents.guardrails import check_explanation
 from src.agents.models import Evidence, RiskAnalysis
@@ -75,29 +76,64 @@ class LLMNarrator:
         return text, "llm", ["LLM explanation passed all guardrail checks"]
 
 
+
 def make_langchain_llm_call(provider: str, model: str) -> Callable[[str, str], str]:
-    """Adapter for LangChain chat models. Requires `pip install langchain-anthropic` or `langchain-openai`
-    and the matching API key in the environment (ANTHROPIC_API_KEY / OPENAI_API_KEY). Never hard-code keys."""
-    if provider == "anthropic":
-        from langchain_anthropic import ChatAnthropic
-        llm = ChatAnthropic(model=model, temperature=0, max_tokens=600)
+    """Create a LangChain adapter for Groq, OpenAI, or Anthropic."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    if provider == "groq":
+        from langchain_openai import ChatOpenAI
+
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise ValueError("GROQ_API_KEY is missing from .env")
+
+        llm = ChatOpenAI(
+            model=model,
+            temperature=0,
+            max_tokens=600,
+            base_url="https://api.groq.com/openai/v1",
+            api_key=api_key,
+        )
+
     elif provider == "openai":
         from langchain_openai import ChatOpenAI
         llm = ChatOpenAI(model=model, temperature=0, max_tokens=600)
+
+    elif provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        llm = ChatAnthropic(model=model, temperature=0, max_tokens=600)
+
     else:
-        raise ValueError("provider must be 'anthropic' or 'openai'")
-    from langchain_core.messages import HumanMessage, SystemMessage
+        raise ValueError("provider must be 'groq', 'openai', or 'anthropic'")
 
     def call(system: str, user: str) -> str:
-        reply = llm.invoke([SystemMessage(content=system), HumanMessage(content=user)])
+        reply = llm.invoke([
+            SystemMessage(content=system),
+            HumanMessage(content=user),
+        ])
         return reply.content if isinstance(reply.content, str) else "".join(
-            part.get("text", "") for part in reply.content if isinstance(part, dict))
+            part.get("text", "")
+            for part in reply.content
+            if isinstance(part, dict)
+        )
+
     return call
 
 
 def narrator_from_env():
-    """FRAUD_LLM_PROVIDER=anthropic|openai and FRAUD_LLM_MODEL=<model id> enable the LLM; otherwise template."""
-    provider, model = os.getenv("FRAUD_LLM_PROVIDER"), os.getenv("FRAUD_LLM_MODEL")
+    """Load .env and activate the configured LLM, otherwise use the template."""
+    from dotenv import load_dotenv
+
+    load_dotenv()
+
+    provider = os.getenv("FRAUD_LLM_PROVIDER")
+    model = os.getenv("FRAUD_LLM_MODEL")
+
     if provider and model:
-        return LLMNarrator(make_langchain_llm_call(provider, model), f"{provider}:{model}")
+        return LLMNarrator(
+            make_langchain_llm_call(provider, model),
+            f"{provider}:{model}"
+        )
+
     return TemplateNarrator()
