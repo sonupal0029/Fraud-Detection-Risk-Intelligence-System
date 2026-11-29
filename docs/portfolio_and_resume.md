@@ -28,7 +28,7 @@ Real-time fraud detection and risk intelligence platform (simulated UPI data): c
 - Do not claim the LLM improves detection; it only explains.
 
 ## Portfolio checklist
-- [ ] Replace `<YOUR NAME>` in LICENSE
+- [x] Replace the LICENSE copyright placeholder with the project owner's name
 - [ ] Repo public, README renders (check the mermaid diagram on GitHub)
 - [ ] 3 to 5 screenshots or a short GIF of the dashboard in `docs/` or the README
 - [ ] CI badge green (push once and check the Actions tab)
