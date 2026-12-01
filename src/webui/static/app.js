@@ -103,13 +103,14 @@ function pageCheck() {
   const errBox = h("div");
   const btn = h("button", { class: "btn block", type: "submit", text: "Check this payment" });
   const fill = (e) => {
+    f.transaction_id.value = "";
     f.customer_id.value = e.customer_id; f.payee_id.value = e.payee_id; f.amount_inr.value = e.amount_inr; f.txn_type.value = e.txn_type;
     f.device_id.value = e.device_id || ""; f.city.value = e.city || ""; f.timestamp.value = (e.timestamp || "").slice(0, 16);
   };
   const chips = h("div", { class: "chips" }, state.examples.map((e) => h("button", { type: "button", class: "chip", title: e.description, text: e.label, onclick: () => { fill(e); errBox.replaceChildren(); toast(e.description); } })));
   const form = h("form", { class: "card", novalidate: true, onsubmit: async (ev) => {
     ev.preventDefault(); errBox.replaceChildren(); btn.disabled = true; btn.textContent = "Checking…";
-    const body = { customer_id: f.customer_id.value.trim(), payee_id: f.payee_id.value.trim(), amount_inr: parseFloat(f.amount_inr.value),
+    const body = { transaction_id: f.transaction_id.value.trim(), customer_id: f.customer_id.value.trim(), payee_id: f.payee_id.value.trim(), amount_inr: parseFloat(f.amount_inr.value),
       txn_type: f.txn_type.value, device_id: f.device_id.value.trim(), city: f.city.value.trim(), timestamp: f.timestamp.value ? f.timestamp.value + ":00" : "" };
     try {
       if (!body.customer_id || !body.payee_id || !(body.amount_inr > 0)) throw new Error("Please fill in customer, payee and a positive amount.");
@@ -119,6 +120,7 @@ function pageCheck() {
     btn.disabled = false; btn.textContent = "Check this payment";
   } },
     h("h2", { text: "Payment details" }), h("p", { class: "sub", text: "Use the example buttons to see how it works." }), chips,
+    field("transaction_id", "Transaction ID (optional)", input("transaction_id", "e.g. TXN000001"), "Enter your own unique ID or leave blank to generate one automatically."),
     field("customer_id", "Customer ID", input("customer_id", "e.g. CUST00000"), "Use an ID from the simulated data. A new ID is treated as a new customer."),
     field("payee_id", "Paying to (payee ID)", input("payee_id", "e.g. PAY00001")),
     h("div", { class: "row2" }, field("amount_inr", "Amount (INR)", input("amount_inr", "e.g. 2500", "number")), field("txn_type", "Payment type", typeSel)),

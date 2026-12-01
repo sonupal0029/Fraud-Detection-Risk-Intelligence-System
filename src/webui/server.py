@@ -69,21 +69,59 @@ def plain_signal(text: str) -> str:
     return text
 
 
+
 def present_assessment(rec: dict, mask: bool = False) -> dict:
-    """Shape a stored/scored record for the screen (hide raw internals, add plain-language feature facts)."""
+    """Shape an API or stored record for the screen without requiring private fields."""
     feats = rec.get("features") or {}
-    facts = [{"label": lbl, "value": _human(feats[k], kind), "flag": (kind == "bool" and float(feats[k]) >= 0.5) or (kind == "x" and float(feats[k]) >= 5)}
-             for k, (lbl, kind) in FRIENDLY_FEATURES.items() if k in feats]
-    cid = rec["customer_id"]
-    return {"transaction_id": rec["transaction_id"], "customer_id": mask_id(cid) if mask else cid,
-            "amount_inr": float(rec["amount_inr"]), "txn_type": rec.get("txn_type"), "payee_id": rec.get("payee_id"),
-            "device_id": rec.get("device_id"), "city": rec.get("city"), "timestamp": rec.get("txn_timestamp"),
-            "fraud_probability": float(rec["fraud_probability"]), "anomaly_percentile": float(rec.get("anomaly_percentile", 0)),
-            "risk_score": float(rec["risk_score"]), "risk_category": rec["risk_category"], "confidence": rec.get("confidence"),
-            "confidence_notes": rec.get("confidence_notes", ""), "top_signals": [plain_signal(x) for x in (rec.get("top_signals") or [])],
-            "recommended_action": rec.get("recommended_action"), "expected_loss": float(rec.get("expected_loss", 0)),
-            "review_worthwhile": bool(rec.get("review_worthwhile", False)), "latency_ms": rec.get("latency_ms"),
-            "is_alert": bool(rec.get("is_alert", rec["risk_category"] in ("High", "Critical"))), "facts": facts}
+    facts = [
+        {
+            "label": lbl,
+            "value": _human(feats[k], kind),
+            "flag": (
+                (kind == "bool" and float(feats[k]) >= 0.5)
+                or (kind == "x" and float(feats[k]) >= 5)
+            ),
+        }
+        for k, (lbl, kind) in FRIENDLY_FEATURES.items()
+        if k in feats
+    ]
+
+    cid = rec.get("customer_id")
+    amount = rec.get("amount_inr")
+
+    return {
+        "transaction_id": rec["transaction_id"],
+        "customer_id": (
+            mask_id(cid) if mask and cid
+            else cid or "Not provided"
+        ),
+        "amount_inr": float(amount) if amount is not None else 0.0,
+        "txn_type": rec.get("txn_type") or "Not provided",
+        "payee_id": rec.get("payee_id"),
+        "device_id": rec.get("device_id"),
+        "city": rec.get("city"),
+        "timestamp": rec.get("txn_timestamp") or rec.get("scored_at"),
+        "fraud_probability": float(rec["fraud_probability"]),
+        "anomaly_percentile": float(rec.get("anomaly_percentile", 0)),
+        "risk_score": float(rec["risk_score"]),
+        "risk_category": rec["risk_category"],
+        "confidence": rec.get("confidence"),
+        "confidence_notes": rec.get("confidence_notes", ""),
+        "top_signals": [
+            plain_signal(x) for x in (rec.get("top_signals") or [])
+        ],
+        "recommended_action": rec.get("recommended_action"),
+        "expected_loss": float(rec.get("expected_loss", 0)),
+        "review_worthwhile": bool(rec.get("review_worthwhile", False)),
+        "latency_ms": rec.get("latency_ms"),
+        "is_alert": bool(
+            rec.get(
+                "is_alert",
+                rec["risk_category"] in ("High", "Critical"),
+            )
+        ),
+        "facts": facts,
+    }
 
 
 class App:
