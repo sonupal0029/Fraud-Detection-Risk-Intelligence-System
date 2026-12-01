@@ -12,3 +12,5 @@ data/processed/*
 data/*.db
 /models/
 mlruns_lite/
+
+.venv312/
