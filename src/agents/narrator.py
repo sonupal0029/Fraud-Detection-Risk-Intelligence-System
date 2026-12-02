@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 from typing import Callable
-from dotenv import load_dotenv
 
 from src.agents.guardrails import check_explanation
 from src.agents.models import Evidence, RiskAnalysis
@@ -123,9 +122,11 @@ def make_langchain_llm_call(provider: str, model: str) -> Callable[[str, str], s
 
 def narrator_from_env():
     """Load .env and activate the configured LLM, otherwise use the template."""
-    from dotenv import load_dotenv
-
-    load_dotenv()
+    try:                                    # python-dotenv is optional: without it, plain environment variables still work
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
 
     provider = os.getenv("FRAUD_LLM_PROVIDER")
     model = os.getenv("FRAUD_LLM_MODEL")

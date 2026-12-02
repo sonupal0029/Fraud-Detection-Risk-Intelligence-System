@@ -64,7 +64,7 @@ def build_features(df: pd.DataFrame, min_history_txns: int = 3,
     # --- transaction-level ---
     df["log_amount"] = np.log1p(df["amount_inr"])
     df["hour"] = df["timestamp"].dt.hour
-    df["day_of_week"] = df["timestamp"].dt.day_of_week
+    df["day_of_week"] = df["timestamp"].dt.dayofweek
     df["is_night"] = (df["hour"] < 6).astype(int)
     df["is_weekend"] = (df["day_of_week"] >= 5).astype(int)
     for t in TXN_TYPES:

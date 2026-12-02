@@ -63,6 +63,7 @@ def test_kpis_and_category_counts_handle_empty():
     assert k["flagged"] == 5 and k["flag_rate_pct"] == 2.5
     assert logic.category_counts({})["transactions"].sum() == 0
 
+
 def test_reviewed_today_kpi():
     stats = {
         "total_transactions": 100,
@@ -213,3 +214,26 @@ def test_ui_records_decision_when_form_submitted(backend, monkeypatch):
     runpy.run_path(str(Path("src/dashboard/app.py")), run_name="__main__")
     assert backend.investigation(tid)["status"] == "reviewed"
     assert backend.investigation(tid)["review"]["decision"] == "escalate"
+
+
+# ------------------------------------------------------------------ demo bootstrap
+def test_ensure_demo_data_builds_only_when_something_is_missing(tmp_path, monkeypatch):
+    import src.common.config as config_mod
+    from src.data import build_dataset
+    cfg = {"paths": {"raw_dir": tmp_path / "raw", "processed_dir": tmp_path / "processed"}}
+    monkeypatch.setattr(config_mod, "load_config", lambda *a, **k: cfg)
+    calls = []
+
+    def fake_run(*a, **k):
+        calls.append(1)
+        for d in cfg["paths"].values():
+            d.mkdir(parents=True, exist_ok=True)
+        (cfg["paths"]["raw_dir"] / build_dataset.RAW_FILENAME).write_text("x")
+        (cfg["paths"]["processed_dir"] / "metadata.json").write_text("{}")
+        for p in ("train", "val", "test"):
+            (cfg["paths"]["processed_dir"] / f"{p}.csv").write_text("x")
+    monkeypatch.setattr(build_dataset, "run", fake_run)
+    assert backends.ensure_demo_data() is True and len(calls) == 1          # nothing there: it builds
+    assert backends.ensure_demo_data() is False and len(calls) == 1         # everything there: it does not rebuild
+    (cfg["paths"]["processed_dir"] / "val.csv").unlink()
+    assert backends.ensure_demo_data() is True and len(calls) == 2          # one file missing: it rebuilds

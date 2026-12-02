@@ -1,6 +1,6 @@
-﻿# Optional agent workflow and LLM integrations.
-langgraph
-langchain-core
-langchain-anthropic
-langchain-openai
-python-dotenv
+# Optional: LangGraph wiring and real-LLM narrators. The offline agents work without these.
+langgraph>=0.2
+langchain-core>=0.3
+langchain-anthropic>=0.3     # only if FRAUD_LLM_PROVIDER=anthropic
+langchain-openai>=0.2        # only if FRAUD_LLM_PROVIDER=openai
+python-dotenv>=1.0           # optional: loads a local .env file for LLM keys

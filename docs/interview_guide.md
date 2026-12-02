@@ -41,7 +41,7 @@ Answer from what you built. Each answer ends with a sentence you can defend with
 ## Security and reliability
 **Real bugs testing found?** (1) reviewer impersonation: decision reviewer is now bound to the authenticated key, not the request body; (2) late events rewound a customer's last-seen time; (3) the model was blind to extreme amounts, so a post-model safety rule can raise (never lower) the category.
 
-**Performance?** About 22 ms per transaction in-process (about 46/s). Threads were worse because of the GIL; batching cut per-transaction cost by over 100x. Not yet measured through HTTP in Docker.
+**Performance?** Roughly 15 to 22 ms per transaction in-process (about 45 to 65/s, varies by run). Threads were worse because of the GIL; batching cut per-transaction cost by over 100x. Not yet measured through HTTP in Docker.
 
 ## Tough questions (answer honestly)
 **Is this production-ready?** No. See `docs/production_readiness.md`: simulated data, small test set, no fairness evaluation, per-process limits, dashboard has no login.

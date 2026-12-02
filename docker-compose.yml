@@ -1,4 +1,4 @@
-# Local development stack: PostgreSQL + Redis + the API.
+﻿# Local development stack: PostgreSQL + Redis + the API.
 # Passwords below are DEVELOPMENT defaults. Override them in a .env file (never commit it).
 services:
   postgres:
@@ -43,15 +43,22 @@ services:
       FRAUD_DATASET: upi
       FRAUD_DATABASE_URL: postgresql+psycopg2://fraud:${POSTGRES_PASSWORD:-fraud_dev_password}@postgres:5432/fraud
       FRAUD_REDIS_URL: redis://redis:6379/0
-      FRAUD_API_KEY: ${FRAUD_API_KEY:-dev-key-change-me}
+      FRAUD_ENV: ${FRAUD_ENV:-development}          # set to production only with every FRAUD_* secret below configured
+      FRAUD_API_KEY: ${FRAUD_API_KEY:-dev-key-change-me}   # legacy single key: development only (production refuses it)
+      FRAUD_API_KEYS: ${FRAUD_API_KEYS:-}            # name:role:sha256hex;...  (python -m src.security.auth create ...)
+      FRAUD_AUDIT_HMAC_KEY: ${FRAUD_AUDIT_HMAC_KEY:-}
+      FRAUD_MODEL_SHA256: ${FRAUD_MODEL_SHA256:-}
+      FRAUD_AUDIT_LOG: /app/logs/audit.jsonl
       FRAUD_ALERT_MIN_CATEGORY: High
       FRAUD_WARMUP: ${FRAUD_WARMUP:-1}
     volumes:
       - ./models:/app/models:ro
       - ./data:/app/data:ro
+      - auditlogs:/app/logs                  # audit trail survives container restarts
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
 volumes:
+  auditlogs:
   pgdata:
   redisdata:

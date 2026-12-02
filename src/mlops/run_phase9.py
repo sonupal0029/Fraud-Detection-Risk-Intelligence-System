@@ -28,7 +28,7 @@ from src.models.metrics import best_cost_threshold, evaluate_scores
 logger = get_logger(__name__)
 
 
-def simulate_drift(X: pd.DataFrame, amount_scale: float = 1.2, new_payee_boost: float = 0.15, seed: int = 0) -> pd.DataFrame:
+def simulate_drift(X: pd.DataFrame, amount_scale: float = 2.5, new_payee_boost: float = 0.15, seed: int = 0) -> pd.DataFrame:
     """SIMULATED data drift: customers spend more and pay new payees more often. Keeps derived columns consistent."""
     rng = np.random.default_rng(seed)
     out = X.copy().astype(float)

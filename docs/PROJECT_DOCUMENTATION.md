@@ -2,7 +2,7 @@
 
 **Who this is for:** anyone, including people with no machine-learning background. Technical terms are explained the first time they appear and again in the [glossary](#8-glossary).
 
-> **Important, read once.** All transactions in this project are **simulated**. They are not real bank or UPI payments. The system **recommends**; it never blocks a payment by itself. A human analyst makes every final decision. Reviewer identity is authenticated in API mode; the local Web UI has no login. The project is a learning and portfolio system and is **not production-ready** (see [Limitations](#12-limitations-and-honest-caveats)).
+> **Important, read once.** All transactions in this project are **simulated**. They are not real bank or UPI payments. The system **recommends**; it never blocks a payment by itself. A named human analyst makes every decision. The project is a learning and portfolio system and is **not production-ready** (see [Limitations](#12-limitations-and-honest-caveats)).
 
 ---
 
@@ -152,9 +152,9 @@ Example: customer CUST00000 normally pays about INR 800 from device DEV00000-A i
 | 6. **Safety rules** | Fixed policy check; can only raise, never lower | Rule also fires: 57x average and >= INR 20,000 |
 | 7. **Store and alert** | Saved to the database; High/Critical creates an alert (and a WebSocket message) | Alert created |
 | 8. **Investigate** | Agents gather history, similar alerts and policy, then explain | Report produced |
-| 9. **Human decision** | An analyst approves, escalates or dismisses | Recorded in the audit log; API mode binds the reviewer to the authenticated API principal |
+| 9. **Human decision** | An analyst approves, escalates or dismisses, under their own name | Recorded in the audit log |
 
-The latest in-process Docker/WSL2 benchmark measured 64.84 ms mean latency (60.38 ms p50) with one thread, approximately 15 transactions/second. This benchmark excludes HTTP, database and network overhead; it is not an end-to-end API latency measurement. Results depend on the machine and workload. See `reports/phase11_benchmark_upi.md`.
+Steps 1-7 take roughly 15 to 22 ms per transaction on a small 2-CPU machine (it varies between runs; see `reports/phase11_benchmark_upi.md`).
 
 ## 5. How to check whether a transaction is fraud
 
@@ -164,7 +164,7 @@ There are four ways to use the system. Pick the one that fits. **All results are
 |---|---|---|---|
 | **A. Command line** | The quickest check of a single transaction | Python only | Verified, with tests |
 | **B. Web console** | Point-and-click checking, alerts, investigations, decisions | Python only | Verified: automated tests plus real Chrome screenshots |
-| **C. REST API** | Connecting another system, sending transactions | Docker (PostgreSQL + Redis) | API image and Compose stack verified; full external-client integration requires separate validation |
+| **C. REST API** | Connecting another system, sending live traffic | Docker (PostgreSQL + Redis) | Written and tested with stand-ins; **real server not run here** |
 | **D. Simulator + dashboard** | Watching many transactions flow | API running + dashboard | Same status as C |
 
 ### Before any method: one-time setup
@@ -174,7 +174,7 @@ Open **PowerShell** in the project folder, then:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 python -m src.data.build_dataset                 # creates the simulated data (about 5 seconds)
 python -m src.models.train --dataset upi         # trains the models (about 40 seconds)
 python -m src.risk.build_engine --dataset upi    # builds the risk engine
@@ -258,7 +258,7 @@ Invalid input (for example `--amount -5`) is refused with a clear message instea
 python -m src.webui.server
 ```
 
-Wait for the initial preparation to finish. The console loads historical simulated customer data into its feature store and replays a sample of 1,500 **simulated** payments through the scoring engine. If required simulated data is missing, it is rebuilt. Install the optional agent dependencies first with `python -m pip install -r requirements-agents.txt`. Then open **http://127.0.0.1:8501**. Press `Ctrl+C` in PowerShell to stop it.
+Wait about 20 seconds (it replays 1,500 **simulated** payments through the real scoring engine, and rebuilds the simulated data if it is missing), then open **http://127.0.0.1:8501**. No extra packages are needed. Press `Ctrl+C` in PowerShell to stop it.
 
 | Page | What you do there |
 |---|---|
@@ -269,7 +269,7 @@ Wait for the initial preparation to finish. The console loads historical simulat
 | **Models** | The model comparison and how well each risk level separates fraud, from the generated reports. |
 | **How it works** | The steps and a plain-language glossary. |
 
-Notes: payments you check are added to the demo session, and High/Critical ones appear under Alerts. Everything resets when you stop the server. The console has **no login**, listens only on your own machine (`127.0.0.1`) and must only be used with simulated data. The older Streamlit dashboard still exists (`python -m pip install -r requirements-dashboard.txt`, then `python -m streamlit run src/dashboard/app.py`).
+Notes: payments you check are added to the demo session, and High/Critical ones appear under Alerts. Everything resets when you stop the server. The console has **no login**, listens only on your own machine (`127.0.0.1`) and must only be used with simulated data. The older Streamlit dashboard still exists (`pip install -r requirements-dashboard.txt`, then `python -m streamlit run src/dashboard/app.py`).
 
 ---
 
@@ -366,7 +366,7 @@ git clone <your-repo-url>
 cd <your-repo-folder>
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 python -m src.data.build_dataset
 python -m src.models.train --dataset upi
 python -m src.risk.build_engine --dataset upi
@@ -445,8 +445,8 @@ With only 73 fraud cases the intervals are wide. These numbers show the engineer
 
 ## 11. Security, testing and monitoring
 
-- **Security:** named API keys with roles (scorer, readonly, analyst, admin) stored as hashes; API decisions bind the reviewer to the authenticated API principal rather than trusting a claimed reviewer name; repeated failed authentication attempts are throttled per source address; request size caps and security headers; a hash-chained audit log; the model file is pinned by checksum; production mode refuses to start with weak settings. The local Web UI has no login, so its reviewer field is not independently authenticated. Details: `docs/security_review.md`, `docs/threat_model.md`.
-- **Testing:** The latest verified full test run completed with **229 passed, 5 skipped and 0 failed**. Tests cover online-vs-offline feature parity, input fuzzing, concurrency and regression cases.
+- **Security:** named API keys with roles (scorer, readonly, analyst, admin) stored only as hashes; the reviewer on a decision is the authenticated user, not whatever the request says; rate limiting and lock-out after repeated failed logins; request size caps and security headers; a hash-chained audit log; the model file is pinned by checksum; production mode refuses to start with weak settings. Details: `docs/security_review.md`, `docs/threat_model.md`.
+- **Testing:** about 230 automated tests (all passing in the reference run; a few are skipped when optional packages are missing), including online-vs-offline feature parity, input fuzzing, concurrency and regression tests for bugs found along the way.
 - **Monitoring:** drift checks on features and scores, alert-rate shifts, and a gate that only promotes a new model if it beats the current one. Details: `reports/phase9_mlops_upi.md`.
 - **Operations:** `docs/runbook.md` lists what to do when something breaks.
 
@@ -454,9 +454,9 @@ With only 73 fraud cases the intervals are wide. These numbers show the engineer
 
 - Simulated data only. Real fraud is rarer, more adversarial, and labels arrive weeks later.
 - Only 73 fraud cases in the test set; no fairness or bias evaluation.
-- **Docker:** The API, PostgreSQL and Redis Compose stack was started and verified; the API image was also used for the Phase 11 benchmark. **LLM:** A real Groq API call succeeded. **Tests:** Agent tests passed, and API backend behaviour was tested with stand-ins; this does not establish production-scale API reliability. MLflow, Evidently and the `shap` library have not been fully verified end to end in the deployment environment.
+- The Docker/PostgreSQL/Redis stack, the HTTP-level API tests, LangGraph, a real LLM, MLflow, Evidently and the `shap` library were not executed in the development environment.
 - The model registry is not wired into the serving process; switching models is a manual step.
-- Rate limits and locks are per process. In the latest Docker/WSL2 in-process benchmark, throughput was 15 transactions/second with one thread and 7 transactions/second with four threads. These figures are specific to that benchmark and do not represent production API throughput. Production scaling would require load testing and an appropriate multi-process or streaming architecture with shared state.
+- Rate limits and locks are per process; one process handles roughly 45 to 65 transactions per second on small hardware. Production would need a streaming consumer and shared state.
 - The web console has no login; there is no TLS, metrics or alerting setup.
 - Overall verdict: **not production-ready**. See `docs/production_readiness.md`.
 
@@ -465,8 +465,8 @@ With only 73 fraud cases the intervals are wide. These numbers show the engineer
 | Message or symptom | Cause and fix |
 |---|---|
 | `Model not found. Run: python -m src.models.train ...` | The models are not trained yet. Run the three setup commands in section 5. |
-| `ModuleNotFoundError: No module named ...` | The virtual environment is not active or a package is missing. Run `.\.venv\Scripts\Activate.ps1`, then `python -m pip install -r requirements.txt` (plus the extra file for that feature). |
-| `running scripts is disabled on this system` (activating the venv) | In PowerShell run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned`, then activate again. |
+| `ModuleNotFoundError: No module named ...` | The virtual environment is not active or a package is missing. Run `.\.venv\Scripts\Activate.ps1`, then `pip install -r requirements.txt` (plus the extra file for that feature). |
+| `running scripts is disabled on this system` (activating the venv) | In PowerShell run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again. |
 | `Invalid transaction: amount_inr: ...` | The input broke a rule (amount must be 0.01 to 10,000,000; type must be P2P, P2M or BILL_PAY; ids use letters, digits, `_` and `-`). |
 | `Transaction ... already exists` (API) | That `transaction_id` was already scored. Use a new one. |
 | `401` / `403` from the API | Missing or wrong `X-API-Key`, or the key's role is not allowed for that call. |

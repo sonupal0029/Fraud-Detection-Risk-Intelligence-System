@@ -3,8 +3,8 @@ from src.mlops.registry import ModelRegistry
 
 
 def test_registry_promotion_rollback_and_integrity(tmp_path):
-    source_model = Path("models/registry/upi_supervised/v1/random_forest.joblib")
-    assert source_model.exists(), "Source model is missing"
+    source_model = tmp_path / "model.bin"                       # self-contained: no dependence on generated, git-ignored files
+    source_model.write_bytes(b"fake model bytes for the registry lifecycle test")
 
     registry = ModelRegistry(tmp_path / "registry")
     name = "registry_lifecycle_test"
