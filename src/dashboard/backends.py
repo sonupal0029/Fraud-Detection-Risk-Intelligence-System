@@ -18,6 +18,7 @@ from src.agents.models import ReviewDecision
 from src.agents.narrator import narrator_from_env
 from src.agents.pipeline import InvestigationPipeline
 from src.common.exceptions import FraudPlatformError
+from src.common.http import validate_http_url
 from src.explain.shapley import ShapleyExplainer, top_contributions
 
 
@@ -102,16 +103,20 @@ class LocalBackend:
 class ApiBackend:
     def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 30.0) -> None:
         self.base, self.key, self.timeout = base_url.rstrip("/"), api_key, timeout
+        validate_http_url(self.base)
         self.label = f"API at {self.base}"
 
     def _request(self, method: str, path: str, body: dict | None = None):
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["X-API-Key"] = self.key
-        req = urllib.request.Request(self.base + path, method=method, headers=headers,
+        url = self.base + path
+        validate_http_url(url)
+        req = urllib.request.Request(url, method=method, headers=headers,
                                      data=json.dumps(body).encode() if body is not None else None)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            # URL is restricted to valid HTTP(S) schemes above.
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                 return json.loads(resp.read().decode())
         except urllib.error.HTTPError as exc:
             try:

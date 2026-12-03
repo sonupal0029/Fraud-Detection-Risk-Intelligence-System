@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from src.ops.stats import summarize
+from src.common.http import validate_http_url
 
 
 def build_payload(i: int, run_id: str) -> dict:
@@ -27,11 +28,17 @@ def build_payload(i: int, run_id: str) -> dict:
 
 
 def post(url: str, payload: dict, api_key: str | None, timeout: float) -> tuple[int, float]:
-    headers = {"Content-Type": "application/json", **({"X-API-Key": api_key} if api_key else {})}
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     start = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        validate_http_url(url)
+    except ValueError:
+        return 0, (time.perf_counter() - start) * 1000
+
+    headers = {"Content-Type": "application/json", **({"X-API-Key": api_key} if api_key else {})}
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    try:
+        # URL is restricted to valid HTTP(S) schemes above.
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             resp.read()
             status = resp.status
     except urllib.error.HTTPError as exc:
