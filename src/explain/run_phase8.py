@@ -1,19 +1,14 @@
 
-"""
-Phase 8 report: local + global explanations of the supervised fraud model,
-with honesty checks.
+"""Phase 8 report: local + global explanations of the supervised fraud model.
 
 Run:
     python -m src.explain.run_phase8 --dataset upi
-    python -m src.explain.run_phase8 --dataset upi --n-perm 128
+    python -m src.explain.run_phase8 --dataset upi --n-alerts 5 --n-global 300
     python -m src.explain.run_phase8 --dataset upi --backend shap
 
-What gets explained:
-    The SUPERVISED model's raw fraud probability, not the final calibrated
-    risk score. The risk engine adds an anomaly signal and a calibrator
-    on top (Phase 5).
+The explained quantity is the supervised model's raw fraud probability,
+not the final calibrated risk score.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -38,7 +33,6 @@ from src.explain.shapley import (
 )
 from src.models.data import load_dataset
 
-
 logger = get_logger(__name__)
 
 
@@ -50,35 +44,37 @@ def run(
     n_perm: int,
     seed: int = 42,
 ) -> None:
+    """Generate local/global explanations and a Phase 8 report."""
 
-    # ---------------------------------------------------------
-    # 1. LOAD CONFIGURATION, DATASET AND TRAINED MODEL
-    # ---------------------------------------------------------
+    # Validate user-supplied parameters before loading data.
+    if n_alerts < 1:
+        raise ValueError("n_alerts must be at least 1.")
+
+    if n_global < 2:
+        raise ValueError("n_global must be at least 2.")
+
+    if n_perm < 1:
+        raise ValueError("n_perm must be at least 1.")
 
     cfg = load_config()
-
     data = load_dataset(dataset, cfg)
 
-    engine = joblib.load(
-        cfg["paths"]["models_dir"] / dataset / "risk_engine.joblib"
-    )
+    model_path = cfg["paths"]["models_dir"] / dataset / "risk_engine.joblib"
+    engine = joblib.load(model_path)
 
     names = engine.feature_names
     model = engine.sup_model
 
-    # Explain the supervised model's raw fraud probability.
-    predict = lambda X: model.predict_proba(X[names])[:, 1]
+    def predict(X: pd.DataFrame) -> np.ndarray:
+        """Return the supervised model's fraud probabilities."""
+        return model.predict_proba(X[names])[:, 1]
 
     rng = np.random.default_rng(seed)
 
-    # ---------------------------------------------------------
-    # 2. NORMAL BACKGROUND SELECTION
-    # ---------------------------------------------------------
-
+    # Use only legitimate training transactions as the explanation background.
     X_tr = data.X["train"][names]
     y_tr = data.y["train"]
 
-    # Use legitimate training transactions as the reference population.
     normal = X_tr[y_tr == 0]
 
     if len(normal) == 0:
@@ -86,13 +82,13 @@ def run(
             "No legitimate transactions available for background selection."
         )
 
-    background = normal.iloc[
-        rng.choice(
-            len(normal),
-            size=min(200, len(normal)),
-            replace=False,
-        )
-    ]
+    background_size = min(200, len(normal))
+    background_indices = rng.choice(
+        len(normal),
+        size=background_size,
+        replace=False,
+    )
+    background = normal.iloc[background_indices]
 
     explainer = ShapleyExplainer(
         predict,
@@ -103,10 +99,7 @@ def run(
         model=model,
     )
 
-    # ---------------------------------------------------------
-    # 3. PREPARE TEST DATA
-    # ---------------------------------------------------------
-
+    # Prepare test data.
     X_te = data.X["test"][names].reset_index(drop=True)
     y_te = data.y["test"]
 
@@ -114,36 +107,36 @@ def run(
 
     out_dir = cfg["paths"]["reports_dir"]
     fig_dir = out_dir / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
 
-    fig_dir.mkdir(
-        parents=True,
-        exist_ok=True,
+    report_title = (
+        f"# Phase 8 explainability report ({dataset}, SIMULATED data)"
+        if dataset == "upi"
+        else f"# Phase 8 explainability report ({dataset})"
     )
 
     lines = [
-        (
-            f"# Phase 8 explainability report ({dataset}, SIMULATED data)"
-            if dataset == "upi"
-            else f"# Phase 8 explainability report ({dataset})"
-        ),
+        report_title,
         "",
-        f"Backend: `{backend}` | background rows: {len(background)} | "
-        f"permutations per transaction: {n_perm}",
+        f"Backend: `{backend}` | background rows: {len(background)} "
+        f"| permutations per transaction: {n_perm}",
         "Background selection: legitimate training transactions.",
         "Explained quantity: the supervised model's raw fraud probability.",
         "",
     ]
 
     # ---------------------------------------------------------
-    # 4. LOCAL EXPLANATIONS
+    # 1. Local explanations: highest-scoring test transactions
     # ---------------------------------------------------------
-
-    # Select highest-scoring transactions.
     top_idx = np.argsort(-scores)[:n_alerts]
 
-    local = explainer.explain(
-        X_te.iloc[top_idx]
-    )
+    if len(top_idx) == 0:
+        raise ValueError(
+            "No test transactions are available for local explanations."
+        )
+
+    top_rows = X_te.iloc[top_idx].reset_index(drop=True)
+    local = explainer.explain(top_rows)
 
     lines += [
         "## Local explanations (highest-scoring test transactions)",
@@ -153,73 +146,59 @@ def run(
         "",
     ]
 
-    for r, i in enumerate(top_idx):
+    for row_number, test_index in enumerate(top_idx):
+        true_label = "fraud" if y_te[test_index] else "legitimate"
 
         lines.append(
-            f"### Test row {i}: model probability {scores[i]:.3f} "
-            f"(true label: "
-            f"{'fraud' if y_te[i] else 'legitimate'}; "
-            f"background average {local.base_values[r]:.3f})"
+            f"### Test row {test_index}: model probability "
+            f"{scores[test_index]:.3f} "
+            f"(true label: {true_label}; "
+            f"background average {local.base_values[row_number]:.3f})"
         )
 
         contributions = top_contributions(
             local,
-            r,
-            X_te.iloc[top_idx].reset_index(drop=True),
+            row_number,
+            top_rows,
         )
 
-        for c in contributions:
-
+        for contribution in contributions:
             lines.append(
-                f"- `{c['feature']}` = {c['value']:.3g} "
-                f"{c['direction']} the score by "
-                f"{abs(c['contribution']):.3f}"
+                f"- `{contribution['feature']}` = "
+                f"{contribution['value']:.3g} "
+                f"{contribution['direction']} the score by "
+                f"{abs(contribution['contribution']):.3f}"
             )
 
         lines.append("")
 
-    # ---------------------------------------------------------
-    # 5. LOCAL EXPLANATION CHART
-    # ---------------------------------------------------------
+    # Local explanation chart for the highest-scoring transaction.
+    first_explanation = 0
+    feature_order = np.argsort(local.values[first_explanation])
 
-    r0 = 0
-
-    order = np.argsort(
-        local.values[r0]
-    )
-
-    fig, ax = plt.subplots(
-        figsize=(7, 5)
-    )
+    fig, ax = plt.subplots(figsize=(7, 5))
 
     ax.barh(
-        [names[j] for j in order][-10:],
-        local.values[r0][order][-10:],
+        [names[index] for index in feature_order][-10:],
+        local.values[first_explanation][feature_order][-10:],
         color="#2a6fbb",
     )
 
-    ax.set_xlabel(
-        "contribution to fraud probability"
-    )
-
+    ax.set_xlabel("Contribution to fraud probability")
     ax.set_title(
         f"Why test row {top_idx[0]} scored {scores[top_idx[0]]:.2f}"
     )
 
     fig.tight_layout()
-
     fig.savefig(
         fig_dir / f"shap_local_{dataset}.png",
         dpi=130,
     )
-
     plt.close(fig)
 
     # ---------------------------------------------------------
-    # 6. GLOBAL EXPLANATIONS
+    # 2. Global explanations: fraud and legitimate transactions
     # ---------------------------------------------------------
-
-    # Include both fraud and legitimate test transactions.
     fraud_rows = np.where(y_te == 1)[0]
     legit_rows = np.where(y_te == 0)[0]
 
@@ -228,33 +207,42 @@ def run(
             "Global explanation requires both fraud and legitimate test rows."
         )
 
+    # Sample both classes so the global explanation is not dominated
+    # by the majority legitimate class.
     half = n_global // 2
 
-    g_idx = np.concatenate(
-        [
-            rng.choice(
-                fraud_rows,
-                size=min(half, len(fraud_rows)),
-                replace=False,
-            ),
-            rng.choice(
-                legit_rows,
-                size=min(half, len(legit_rows)),
-                replace=False,
-            ),
-        ]
+    fraud_sample_size = min(half, len(fraud_rows))
+    legit_sample_size = min(half, len(legit_rows))
+
+    sampled_fraud = rng.choice(
+        fraud_rows,
+        size=fraud_sample_size,
+        replace=False,
     )
 
-    g_expl = explainer.explain(
-        X_te.iloc[g_idx]
+    sampled_legitimate = rng.choice(
+        legit_rows,
+        size=legit_sample_size,
+        replace=False,
     )
 
-    g_imp = global_importance(
-        g_expl
+    global_indices = np.concatenate(
+        [sampled_fraud, sampled_legitimate]
     )
 
-    # Permutation importance.
-    perm = permutation_importance(
+    if len(global_indices) < 2:
+        raise ValueError(
+            "Not enough transactions from both classes for global explanation."
+        )
+
+    global_explanations = explainer.explain(
+        X_te.iloc[global_indices]
+    )
+
+    global_imp = global_importance(global_explanations)
+
+    # Compare Shapley importance with permutation and impurity importance.
+    permutation = permutation_importance(
         model,
         X_te,
         y_te,
@@ -264,13 +252,12 @@ def run(
         n_jobs=1,
     )
 
-    perm_s = pd.Series(
-        perm.importances_mean,
+    permutation_scores = pd.Series(
+        permutation.importances_mean,
         index=names,
     )
 
-    # Tree impurity importance.
-    impurity = pd.Series(
+    impurity_scores = pd.Series(
         getattr(
             model,
             "feature_importances_",
@@ -279,98 +266,90 @@ def run(
         index=names,
     )
 
-    # Compare rankings.
-    agree = {
-        "shapley_vs_permutation": float(
-            spearmanr(
-                g_imp[names],
-                perm_s[names],
-            )[0]
-        ),
-        "shapley_vs_impurity": float(
-            spearmanr(
-                g_imp[names],
-                impurity[names],
-            )[0]
-        ),
+    shapley_permutation_agreement = spearmanr(
+        global_imp[names],
+        permutation_scores[names],
+    )[0]
+
+    shapley_impurity_agreement = spearmanr(
+        global_imp[names],
+        impurity_scores[names],
+    )[0]
+
+    agreement = {
+        "shapley_vs_permutation": float(shapley_permutation_agreement),
+        "shapley_vs_impurity": float(shapley_impurity_agreement),
     }
 
     lines += [
-        "## Global importance (mean |contribution| over a "
-        "50/50 fraud / legitimate test sample)",
+        "## Global importance (mean |contribution| over a fraud / "
+        "legitimate test sample)",
         "",
         "| feature | mean abs Shapley | permutation importance "
         "(drop in PR-AUC) | impurity importance |",
         "|---|---|---|---|",
     ]
 
-    for f in g_imp.index[:12]:
-
+    for feature in global_imp.index[:12]:
         lines.append(
-            f"| `{f}` | {g_imp[f]:.4f} | "
-            f"{perm_s[f]:.4f} | {impurity[f]:.4f} |"
+            f"| `{feature}` | "
+            f"{global_imp[feature]:.4f} | "
+            f"{permutation_scores[feature]:.4f} | "
+            f"{impurity_scores[feature]:.4f} |"
         )
 
     lines += [
         "",
-        f"Rank agreement (Spearman): "
+        "Rank agreement (Spearman): "
         f"Shapley vs permutation = "
-        f"{agree['shapley_vs_permutation']:.2f}, "
+        f"{agreement['shapley_vs_permutation']:.2f}, "
         f"Shapley vs impurity = "
-        f"{agree['shapley_vs_impurity']:.2f}. "
-        "Disagreement is normal and informative: "
-        "impurity importance is biased toward features with many split points, "
-        "permutation importance measures effect on accuracy, "
-        "Shapley measures effect on the model's output.",
+        f"{agreement['shapley_vs_impurity']:.2f}.",
+        "Disagreement is normal and informative: impurity importance "
+        "is biased toward features with many split points, permutation "
+        "importance measures effect on model performance, and Shapley "
+        "measures effect on the model's output.",
         "",
     ]
 
-    # ---------------------------------------------------------
-    # 7. GLOBAL EXPLANATION CHART
-    # ---------------------------------------------------------
+    # Global importance chart.
+    fig, ax = plt.subplots(figsize=(7, 5))
 
-    fig, ax = plt.subplots(
-        figsize=(7, 5)
-    )
-
-    g_imp.head(12)[::-1].plot.barh(
+    global_imp.head(12)[::-1].plot.barh(
         ax=ax,
         color="#2a6fbb",
     )
 
-    ax.set_xlabel(
-        "mean |contribution|"
-    )
-
-    ax.set_title(
-        "Global feature importance (Shapley)"
-    )
+    ax.set_xlabel("Mean absolute contribution")
+    ax.set_title("Global feature importance (Shapley)")
 
     fig.tight_layout()
-
     fig.savefig(
         fig_dir / f"shap_global_{dataset}.png",
         dpi=130,
     )
-
     plt.close(fig)
 
     # ---------------------------------------------------------
-    # 8. FAITHFULNESS / DELETION CHECK
+    # 3. Faithfulness: check whether explanations reflect model output
     # ---------------------------------------------------------
+    top_threshold = np.quantile(scores, 0.99)
 
-    hi = np.where(
-        scores >= np.quantile(scores, 0.99)
-    )[0][:100]
+    high_score_indices = np.where(scores >= top_threshold)[0][:100]
 
-    hi_expl = explainer.explain(
-        X_te.iloc[hi]
+    if len(high_score_indices) == 0:
+        raise ValueError(
+            "No high-scoring transactions available for the deletion check."
+        )
+
+    high_score_explanations = explainer.explain(
+        X_te.iloc[high_score_indices]
     )
 
-    chk = deletion_check(
+    check = deletion_check(
         predict,
-        X_te.iloc[hi],
-        hi_expl,
+        X_te.iloc[high_score_indices],
+        high_score_explanations,
         background,
         k=3,
         seed=seed,
@@ -379,96 +358,79 @@ def run(
     lines += [
         "## Faithfulness (deletion) check on the top-1% scored transactions",
         "",
-        f"Neutralising the top-3 attributed features lowers the score by "
-        f"{chk['mean_drop_top_features']:.3f} on average, "
-        f"versus {chk['mean_drop_random_features']:.3f} for 3 random features. "
+        "Neutralising the top-3 attributed features lowers the score by "
+        f"{check['mean_drop_top_features']:.3f} on average, versus "
+        f"{check['mean_drop_random_features']:.3f} for 3 random features.",
         f"Top-3 beat random on "
-        f"{chk['top_beats_random_share'] * 100:.0f}% of {chk['n']} transactions.",
+        f"{check['top_beats_random_share'] * 100:.0f}% of "
+        f"{check['n']} transactions.",
         "",
-    ]
-
-    # ---------------------------------------------------------
-    # 9. LIMITATIONS
-    # ---------------------------------------------------------
-
-    lines += [
         "## Limits you must state",
         "",
-        "- Attributions describe the MODEL, not the world: "
-        "they do not prove why fraud happened.",
-        "- They depend on the background set "
-        "(here: normal training transactions).",
-        "- Correlated features (e.g. new device and new payee) "
-        "share credit; one alone may look smaller than it is.",
-        "- Monte Carlo estimates have sampling noise; "
-        "raise `--n-perm` to reduce it.",
-        "- UPI data is SIMULATED, so these explanations show "
-        "the pipeline works, not real-world fraud drivers.",
+        "- Attributions describe the MODEL, not the world: they do not "
+        "prove why fraud happened.",
+        "- They depend on the background set (legitimate training transactions).",
+        "- Correlated features (e.g. new device and new payee) share credit; "
+        "one alone may look smaller than it is.",
+        "- Monte Carlo estimates have sampling noise; raise `--n-perm` "
+        "to reduce it.",
+        "- UPI data is SIMULATED, so these explanations show the pipeline "
+        "works, not real-world fraud drivers.",
     ]
 
     # ---------------------------------------------------------
-    # 10. SAVE REPORT
+    # 4. Save report
     # ---------------------------------------------------------
-
-    report_path = (
-        out_dir / f"phase8_explainability_{dataset}.md"
-    )
+    report_path = out_dir / f"phase8_explainability_{dataset}.md"
 
     report_path.write_text(
         "\n".join(lines),
         encoding="utf-8",
     )
 
-    logger.info(
-        "Wrote %s",
-        report_path,
-    )
-
-    print(
-        "\n".join(lines)
-    )
+    logger.info("Wrote %s", report_path)
+    print("\n".join(lines))
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
 
-    ap = argparse.ArgumentParser()
-
-    ap.add_argument(
+    parser.add_argument(
         "--dataset",
         default="upi",
         choices=["upi", "creditcard"],
     )
 
-    ap.add_argument(
+    parser.add_argument(
         "--n-alerts",
         type=int,
         default=5,
     )
 
-    ap.add_argument(
+    parser.add_argument(
         "--n-global",
         type=int,
         default=300,
     )
 
-    ap.add_argument(
+    parser.add_argument(
         "--n-perm",
         type=int,
         default=64,
     )
 
-    ap.add_argument(
+    parser.add_argument(
         "--backend",
         default="builtin",
         choices=["builtin", "shap"],
     )
 
-    a = ap.parse_args()
+    args = parser.parse_args()
 
     run(
-        a.dataset,
-        a.n_alerts,
-        a.n_global,
-        a.backend,
-        a.n_perm,
+        dataset=args.dataset,
+        n_alerts=args.n_alerts,
+        n_global=args.n_global,
+        backend=args.backend,
+        n_perm=args.n_perm,
     )

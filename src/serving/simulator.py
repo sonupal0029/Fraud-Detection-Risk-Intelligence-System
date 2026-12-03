@@ -16,18 +16,25 @@ import urllib.request
 from collections import Counter
 
 from src.common.logger import get_logger
+from src.common.http import validate_http_url
 from src.serving.replay import load_history_and_stream, to_api_payload
 
 logger = get_logger(__name__)
 
 
 def post(url: str, payload: dict, api_key: str | None, timeout: float = 10.0) -> tuple[int, dict]:
+    try:
+        validate_http_url(url)
+    except ValueError as exc:
+        return 0, {"detail": str(exc)}
+
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["X-API-Key"] = api_key
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        # URL is restricted to valid HTTP(S) schemes above.
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             return resp.status, json.loads(resp.read())
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")

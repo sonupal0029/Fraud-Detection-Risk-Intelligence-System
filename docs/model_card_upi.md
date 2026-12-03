@@ -1,6 +1,6 @@
 # Model card: UPI fraud risk model (SIMULATED data)
 
-Generated 2026-11-28 16:12 UTC from this project's own result files. Nothing below was typed by hand.
+Generated 2026-12-02 06:48 UTC from this project's own result files. Nothing below was typed by hand.
 
 ## Intended use
 - **Is for:** ranking payment transactions by fraud risk so that analysts can prioritise review, and demonstrating an ML engineering pipeline in a portfolio.
@@ -47,7 +47,7 @@ PR-AUC columns carry a bootstrap 95% interval. With only **73 fraud cases** in t
 3. **Small test set** (73 fraud cases): wide uncertainty on every metric.
 4. **No fairness or bias evaluation.** The data has no protected attributes. A real deployment needs this assessed.
 5. **Label delay.** Real fraud labels arrive weeks later, so live performance cannot be read from drift alerts alone.
-6. **Throughput.** About 22 ms per transaction in-process when scored one at a time; see `reports/phase11_benchmark_upi.md`.
+6. **Throughput.** Roughly 15 to 22 ms per transaction in-process when scored one at a time (varies by run); see `reports/phase11_benchmark_upi.md`.
 
 ## Monitoring and change control
 Drift monitoring, challenger-vs-champion gating, versioned registry with checksums and rollback: Phase 9. Explanations of individual scores (Shapley contributions): Phase 8. They describe the model, not causes.

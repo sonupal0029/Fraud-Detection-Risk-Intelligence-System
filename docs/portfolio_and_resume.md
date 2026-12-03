@@ -5,7 +5,7 @@
 - Built an end-to-end fraud detection platform on simulated UPI data: time-split evaluation, random forest selected on business cost, **PR-AUC 0.895 (95% CI 0.83 to 0.95)** on a held-out set with 73 fraud cases.
 - Designed a calibrated risk engine (0-100 score, four categories); the top two categories flagged 56 transactions with 53 true frauds on the held-out set.
 - Implemented Shapley-value explanations from scratch with a faithfulness (deletion) check and an optional cross-check against the `shap` library.
-- Built a FastAPI scoring service with online features, idempotency, named-role API keys, rate limiting and a hash-chained audit log; benchmarked at about 22 ms per transaction in-process.
+- Built a FastAPI scoring service with online features, idempotency, named-role API keys, rate limiting and a hash-chained audit log; benchmarked at roughly 15 to 22 ms per transaction in-process on a 2-CPU machine.
 - Wrote about 220 automated tests, including online/offline feature parity, input fuzzing, concurrency and regression tests, which exposed and fixed a monitoring metric that always read zero and late events that rewound customer state.
 - Built read-only investigation agents with guardrails: ML owns the probability, an LLM may only explain, and a human makes every decision.
 
@@ -28,7 +28,7 @@ Real-time fraud detection and risk intelligence platform (simulated UPI data): c
 - Do not claim the LLM improves detection; it only explains.
 
 ## Portfolio checklist
-- [x] Replace the LICENSE copyright placeholder with the project owner's name
+- [ ] Replace `<YOUR NAME>` in LICENSE
 - [ ] Repo public, README renders (check the mermaid diagram on GitHub)
 - [ ] 3 to 5 screenshots or a short GIF of the dashboard in `docs/` or the README
 - [ ] CI badge green (push once and check the Actions tab)

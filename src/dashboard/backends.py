@@ -18,6 +18,7 @@ from src.agents.models import ReviewDecision
 from src.agents.narrator import narrator_from_env
 from src.agents.pipeline import InvestigationPipeline
 from src.common.exceptions import FraudPlatformError
+from src.common.http import validate_http_url
 from src.explain.shapley import ShapleyExplainer, top_contributions
 
 
@@ -28,8 +29,39 @@ class BackendError(FraudPlatformError):
 class LocalBackend:
     label = "In-process demo (SIMULATED data)"
 
-    def __init__(self, repo, pipeline: InvestigationPipeline, explainer: ShapleyExplainer | None = None) -> None:
+    def __init__(self, repo, pipeline: InvestigationPipeline, explainer: ShapleyExplainer | None = None,
+                 service=None, history=None) -> None:
         self.repo, self.pipeline, self.explainer = repo, pipeline, explainer
+        self.service, self.history = service, history          # service: live scoring; history: SIMULATED past transactions
+        self._seq = 0
+
+    def examples(self) -> list[dict]:
+        from src.serving.check_transaction import example_payloads
+        return example_payloads(self.history) if self.history is not None else []
+
+    def check(self, payload: dict) -> dict:
+        """Validate and score ONE transaction with the real engine (same path as the API), and store it."""
+        from pydantic import ValidationError
+
+        from src.common.exceptions import DuplicateTransactionError
+        from src.serving.schemas import TransactionIn
+        if self.service is None:
+            raise BackendError("Live scoring is not available in this mode.")
+        payload = dict(payload)
+        if not payload.get("transaction_id"):
+            self._seq += 1
+            payload["transaction_id"] = f"WEB{pd.Timestamp.now().strftime('%H%M%S')}{self._seq:04d}"
+        if not payload.get("timestamp") and self.history is not None:
+            payload["timestamp"] = (self.history["timestamp"].max() + pd.Timedelta(days=1, hours=14)).isoformat()
+        try:
+            txn = TransactionIn(**{k: v for k, v in payload.items() if v not in (None, "")}).to_txn()
+        except ValidationError as exc:
+            raise BackendError("Invalid transaction: " + "; ".join(
+                f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())) from exc
+        try:
+            return self.service.process(txn)
+        except DuplicateTransactionError as exc:
+            raise BackendError(str(exc)) from exc
 
     def stats(self) -> dict:
         return self.repo.stats()
@@ -71,16 +103,20 @@ class LocalBackend:
 class ApiBackend:
     def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 30.0) -> None:
         self.base, self.key, self.timeout = base_url.rstrip("/"), api_key, timeout
+        validate_http_url(self.base)
         self.label = f"API at {self.base}"
 
     def _request(self, method: str, path: str, body: dict | None = None):
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["X-API-Key"] = self.key
-        req = urllib.request.Request(self.base + path, method=method, headers=headers,
+        url = self.base + path
+        validate_http_url(url)
+        req = urllib.request.Request(url, method=method, headers=headers,
                                      data=json.dumps(body).encode() if body is not None else None)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            # URL is restricted to valid HTTP(S) schemes above.
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                 return json.loads(resp.read().decode())
         except urllib.error.HTTPError as exc:
             try:
@@ -92,6 +128,14 @@ class ApiBackend:
             raise BackendError(f"API returned {exc.code}: {detail or exc.reason}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise BackendError(f"Cannot reach the API at {self.base}. Is it running? ({exc})") from exc
+
+    def examples(self) -> list[dict]:
+        return []
+
+    def check(self, payload: dict) -> dict:
+        body = {k: v for k, v in payload.items() if v not in (None, "")}
+        body.setdefault("transaction_id", "WEB" + pd.Timestamp.now().strftime("%H%M%S%f"))
+        return self._request("POST", "/v1/transactions", body)
 
     def stats(self) -> dict:
         return self._request("GET", "/v1/stats")
@@ -119,6 +163,21 @@ class ApiBackend:
         return self._request("POST", f"/v1/investigations/{transaction_id}/decision", decision.model_dump(mode="json"))
 
 
+def ensure_demo_data() -> bool:
+    """Demo mode needs the SIMULATED dataset on disk. It is deterministic (fixed seed), so if it is missing, regenerate it
+    (a few seconds) instead of failing. This is what lets a fresh deployment start with only the code and trained models.
+    Returns True if it had to build the data."""
+    from src.common.config import load_config
+    from src.data import build_dataset
+    cfg = load_config()
+    needed = [cfg["paths"]["raw_dir"] / build_dataset.RAW_FILENAME, cfg["paths"]["processed_dir"] / "metadata.json",
+              *[cfg["paths"]["processed_dir"] / f"{p}.csv" for p in ("train", "val", "test")]]
+    if all(p.exists() for p in needed):
+        return False
+    build_dataset.run()
+    return True
+
+
 def build_demo_backend(dataset: str = "upi", n: int = 1500) -> LocalBackend:
     """Replay a slice of SIMULATED traffic through the real engine into an in-memory repository."""
     import joblib
@@ -130,13 +189,14 @@ def build_demo_backend(dataset: str = "upi", n: int = 1500) -> LocalBackend:
     from src.serving.repository_memory import InMemoryRepository
     from src.serving.service import ScoringService
 
+    ensure_demo_data()
     cfg = load_config()
     engine = joblib.load(cfg["paths"]["models_dir"] / dataset / "risk_engine.joblib")
     history, stream = load_history_and_stream()
     store, repo = InMemoryFeatureStore(), InMemoryRepository()
     warm_up(store, history)
     service = ScoringService(engine, store, repo, "High", "demo", cfg["features"]["min_history_txns"],
-                             cfg["features"]["max_gap_seconds"])
+                             cfg["features"]["max_gap_seconds"], safety_rules=cfg.get("safety_rules"))
     frauds = stream.index[stream["is_fraud"] == 1]
     start = max(int(frauds[0]) - 200, 0) if len(frauds) else 0
     for row in stream.iloc[start:start + n].itertuples(index=False):
@@ -146,7 +206,8 @@ def build_demo_backend(dataset: str = "upi", n: int = 1500) -> LocalBackend:
     normal = data.X["train"][names][data.y["train"] == 0]
     bg = normal.iloc[np.random.default_rng(0).choice(len(normal), size=min(150, len(normal)), replace=False)]
     explainer = ShapleyExplainer(lambda X: engine.sup_model.predict_proba(X[names])[:, 1], bg, n_permutations=32, seed=0)
-    return LocalBackend(repo, InvestigationPipeline(repo, narrator=narrator_from_env()), explainer)
+    return LocalBackend(repo, InvestigationPipeline(repo, narrator=narrator_from_env()), explainer,
+                        service=service, history=history)
 
 
 def backend_from_env():

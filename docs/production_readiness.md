@@ -17,7 +17,7 @@ Legend: **V** verified by tests/measurements I ran in the build sandbox. **U** i
 | Authentication, roles, audit, rate limit (logic) | V | unit tests, hand-driven ASGI, real Starlette stack |
 | Same logic wired into FastAPI endpoints | U | static route-protection test passes; `tests/test_api.py` HTTP tests written but FastAPI is not installed here |
 | Model integrity pin | V | wrong digest aborts before `joblib.load` |
-| Latency / throughput | V (this machine) | ~22 ms p50 per transaction single-threaded; threads do not help; batching over 100x cheaper per transaction (`reports/phase11_benchmark_upi.md`) |
+| Latency / throughput | V (this machine) | ~15 to 22 ms p50 per transaction single-threaded (varies by run); threads do not help; batching over 100x cheaper per transaction (`reports/phase11_benchmark_upi.md`) |
 | Load test against the real API | U | tool written and tested against a stub server; run it against Docker |
 | Docker / Postgres / Redis / Kafka | U | never run in the sandbox |
 | Real LLM mode, LangGraph | U | never run |

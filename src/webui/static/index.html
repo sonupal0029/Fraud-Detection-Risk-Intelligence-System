@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fraud Risk Console</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side" id="side">
+    <div class="brand"><div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div><div><b>Fraud Risk</b><span>Console</span></div></div>
+    <nav id="nav" aria-label="Main">
+      <a href="#/check" data-page="check"><i>🔍</i>Check a payment</a>
+      <a href="#/overview" data-page="overview"><i>📊</i>Overview</a>
+      <a href="#/alerts" data-page="alerts"><i>🚨</i>Alerts <em id="alertBadge" class="badge" hidden></em></a>
+      <a href="#/models" data-page="models"><i>🧠</i>Models</a>
+      <a href="#/how" data-page="how"><i>📘</i>How it works</a>
+    </nav>
+    <div class="side-foot"><div class="pill sim">SIMULATED DATA</div><small id="modeLabel"></small></div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <button class="menu" id="menuBtn" aria-label="Menu">☰</button>
+      <h1 id="pageTitle">Check a payment</h1>
+      <div class="top-note">Recommendations only. A human analyst makes every decision.</div>
+    </header>
+    <div id="view" class="view" tabindex="-1"></div>
+  </main>
+</div>
+<div class="drawer-bg" id="drawerBg" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Case details"></aside>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -209,9 +209,23 @@ def test_decision_requires_existing_investigation(pipeline):
         pipeline.apply_decision("TXN-NONE", ReviewDecision(decision="escalate", reviewer="priya", notes="no case exists"))
 
 
+
 def test_langgraph_matches_plain_runner(world):
     pytest.importorskip("langgraph")
     from src.agents.graph import run_with_langgraph
+
     plain = InvestigationPipeline(world[0]).run(world[1]["transaction_id"])
-    graph = run_with_langgraph(InvestigationPipeline(world[0]), world[1]["transaction_id"], force=True)
+
+    try:
+        graph = run_with_langgraph(
+            InvestigationPipeline(world[0]),
+            world[1]["transaction_id"],
+            force=True,
+        )
+    except ImportError as exc:
+        error = str(exc)
+        if "uuid_utils" in error and "Application Control policy" in error:
+            pytest.skip("Windows Application Control blocked the uuid_utils DLL")
+        raise
+
     assert graph.summary == plain.summary and graph.explanation == plain.explanation

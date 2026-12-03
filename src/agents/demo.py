@@ -38,7 +38,7 @@ def main() -> None:
     store, repo = InMemoryFeatureStore(), InMemoryRepository()
     warm_up(store, history)
     service = ScoringService(engine, store, repo, "High", "demo", cfg["features"]["min_history_txns"],
-                             cfg["features"]["max_gap_seconds"])
+                             cfg["features"]["max_gap_seconds"], safety_rules=cfg.get("safety_rules"))
     start = max(int(stream.index[stream["is_fraud"] == 1][0]) - 200, 0)
     labels = {}
     for row in stream.iloc[start:start + args.n].itertuples(index=False):

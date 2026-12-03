@@ -25,12 +25,7 @@ def _requirements() -> set[str]:
 
 
 def test_every_third_party_import_is_declared_in_a_requirements_file():
-    alias = {
-    "yaml": "pyyaml",
-    "sklearn": "scikit_learn",
-    "psycopg2": "psycopg2_binary",
-    "dotenv": "python_dotenv",
-}
+    alias = {"yaml": "pyyaml", "sklearn": "scikit_learn", "psycopg2": "psycopg2_binary", "dotenv": "python_dotenv"}
     declared, std, missing = _requirements(), set(sys.stdlib_module_names), {}
     for folder in ("src", "tests"):
         for path in (ROOT / folder).rglob("*.py"):

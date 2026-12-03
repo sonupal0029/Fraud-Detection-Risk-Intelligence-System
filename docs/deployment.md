@@ -16,21 +16,17 @@ python -m pytest -q
 
 Rebuilding from an empty copy took about 160 seconds and reproduced the reported numbers exactly.
 
-## 2. Streamlit dashboard (verified locally)
+## 2. Web console (verified locally)
 
 ```powershell
-pip install -r requirements-dashboard.txt
-python -m streamlit run src/dashboard/app.py
+python -m src.webui.server                  # then open http://127.0.0.1:8501
+python -m src.webui.server --port 8600      # if 8501 is busy
 ```
 
-Demo mode builds its own simulated data if `data/` is missing, then runs the trained model in-process. The dashboard has **no login**. Never expose it to the internet with real data behind it.
+Standard library only: no extra packages. Demo mode builds its own simulated data if `data/` is missing, then scores in-process. The console has **no login** and binds to `127.0.0.1`; never expose it to a network with real data behind it. To put it in front of the real API instead (unrun here), set `DASHBOARD_API_URL` and `FRAUD_API_KEY` before starting.
 
-### Free demo hosting (unverified)
-Streamlit Community Cloud can run the dashboard from a public GitHub repo:
-1. Commit the trained model files (about 24 MB) or let demo mode retrain on first start (slower first load).
-2. Pin versions: run `pip freeze > requirements-lock.txt` in a working venv and point the host at a requirements file that contains `-r requirements.txt` plus `streamlit`.
-3. Set the main file to `src/dashboard/app.py`.
-Only simulated data should ever be in this deployment.
+### Sharing a demo (unverified)
+The server is a plain Python process, so any host that can run `python -m src.webui.server --host 0.0.0.0 --port $PORT` behind HTTPS and a login proxy can serve it. Add authentication in front before sharing, commit the trained model files (about 24 MB) or let demo mode retrain, and put only simulated data in it. The older Streamlit dashboard (`src/dashboard/app.py`) remains as an optional alternative.
 
 ## 3. API with Docker Compose (unrun in the reference environment)
 
@@ -55,7 +51,7 @@ Setting `FRAUD_ENV=production` makes the service refuse to start unless all of t
 
 - A single container host (any cloud's managed container service) plus managed PostgreSQL and Redis is the smallest reasonable shape.
 - Put TLS termination and a WAF in front; the app itself does not terminate TLS.
-- One process handles about 45 transactions per second on small hardware, and rate limits and locks are per process. For more, add a streaming consumer and shared state (the Kafka phase was deliberately left optional).
+- One process handles roughly 45 to 65 transactions per second on small hardware, and rate limits and locks are per process. For more, add a streaming consumer and shared state (the Kafka phase was deliberately left optional).
 - Before real traffic: complete [production_readiness.md](production_readiness.md), especially real-data validation, fairness review and monitoring/alerting.
 
 ## What not to claim

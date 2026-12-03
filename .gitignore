@@ -1,14 +1,25 @@
-﻿.venv/
+# Python virtual environments and cache
+.venv/
 __pycache__/
 *.pyc
-logs/
-data/raw/*
-data/processed/*
-!data/raw/.gitkeep
-!data/processed/.gitkeep
-.env
 .ipynb_checkpoints/
 
+# Environment secrets
+.env
+
+# Logs and generated databases
+logs/
 data/*.db
-/models/
+
+# Local datasets (keep directory placeholders)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# ML experiment tracking outputs
 mlruns_lite/
+mlruns/
+
+# Generated ML model artifacts
+models/*
